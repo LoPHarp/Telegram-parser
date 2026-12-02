@@ -1,0 +1,23 @@
+# Real people's messages: never commit
+testdata/
+
+# Secrets and local state
+config.json
+.env
+*.session
+*.session-journal
+*.db
+*.db-journal
+.claude/settings.local.json
+
+# Python and build output
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+
+# Desktop environment
+.directory
