@@ -8,6 +8,7 @@ from .lists import AD_PATTERNS, KEYWORDS
 
 KEYRING_SERVICE = "TelegramParser"
 KEYRING_API_KEY = "anthropic_api_key"
+KEYRING_BOT_TOKEN = "bot_token"
 
 DEFAULT_CREW = (
     "Строительная бригада на Кипре. Берёт любые ремонтные, строительные и монтажные работы "
@@ -31,6 +32,8 @@ class Config:
     haiku_model: str = "claude-haiku-5-5"
     sonnet_model: str = "claude-sonnet-5-5"
     sonnet_min_confidence: float = 0.5
+    bot_chat_id: int | None = None  # where the bot sends cards
+    max_photos: int = 5
     # USD per million tokens: input, output, cache read, cache write
     prices: dict = field(default_factory=lambda: {
         "haiku": [0.10, 0.50, 0.01, 0.125],
@@ -53,6 +56,26 @@ def save_config(config: Config, path: Path | str) -> None:
     Path(path).write_text(
         json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def update_config(path: Path | str, **values) -> None:
+    """Changes only these settings, so the rest keep following the defaults."""
+    path = Path(path)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.write_text(json.dumps(data | values, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8")
+
+
+def get_bot_token() -> str | None:
+    import keyring
+
+    return keyring.get_password(KEYRING_SERVICE, KEYRING_BOT_TOKEN)
+
+
+def set_bot_token(token: str) -> None:
+    import keyring
+
+    keyring.set_password(KEYRING_SERVICE, KEYRING_BOT_TOKEN, token)
 
 
 def get_api_key() -> str | None:

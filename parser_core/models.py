@@ -16,6 +16,8 @@ class Message:
     author_is_bot: bool = False
     outgoing: bool = False
     chat_type: str = ""
+    chat_username: str = ""  # public chats only
+    author_username: str = ""
 
 
 @dataclass

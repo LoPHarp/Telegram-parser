@@ -5,13 +5,17 @@ import collections
 import getpass
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .ai import AI, AIConfigError
+from .bot import BotError, BotUnavailable
+from .bot_setup import connect_bot
+from .bot_test import run_bot_test
 from .config import Config, get_api_key, load_config, save_config, set_api_key
 from .export_reader import find_exports
 from .measure import measure_ai, measure_free, read_labels
-from .pipeline import Pipeline
+from .pipeline import REASONS, Pipeline
 from .sample import collect, iter_groups, write_sample
 from .state import State
 
@@ -83,6 +87,18 @@ async def cmd_measure(args, config: Config) -> None:
         print("\n".join(await measure_ai(rows, config, make_ai(config))))
 
 
+def cmd_journal(args) -> None:
+    if not args.journal.exists():
+        sys.exit(f"Журнала {args.journal} ещё нет")
+    state = State(args.journal)
+    for row in reversed(state.recent(args.last)):
+        date = datetime.fromtimestamp(row["date"]).strftime("%d.%m %H:%M")
+        text = " ".join(row["text"].split())[:70]
+        print(f"{date} | {row['chat_title']} | {row['author_name']}\n"
+              f"    {REASONS.get(row['reason'], row['reason'])}: {text}")
+    state.close()
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m parser_core")
     parser.add_argument("--config", type=Path, default=Path("config.json"))
@@ -105,7 +121,15 @@ def main(argv: list[str] | None = None) -> None:
     measure.add_argument("--sample", type=Path, default=Path("testdata/sample.csv"))
     measure.add_argument("--ai", action="store_true", help="включить Haiku и Sonnet (платно)")
 
+    journal = sub.add_parser("journal", help="последние решения воронки простыми словами")
+    journal.add_argument("--journal", type=Path, default=Path("testdata/run/journal.db"))
+    journal.add_argument("--last", type=int, default=30)
+
+    bot_test = sub.add_parser("bot-test", help="прислать проверочные карточки и принять кнопки")
+    bot_test.add_argument("--db", type=Path, default=Path("testdata/run/bot.db"))
+
     sub.add_parser("set-key", help="сохранить ключ Anthropic в системном хранилище")
+    sub.add_parser("set-bot", help="сохранить токен бота и выбрать, куда слать карточки")
     sub.add_parser("init-config", help="создать config.json с настройками по умолчанию")
 
     args = parser.parse_args(argv)
@@ -113,22 +137,37 @@ def main(argv: list[str] | None = None) -> None:
         set_api_key(getpass.getpass("Ключ Anthropic (ввод не виден): ").strip())
         print("Ключ сохранён.")
         return
+    if args.command == "set-bot":
+        try:
+            asyncio.run(connect_bot(args.config))
+        except (BotError, BotUnavailable, ValueError) as e:
+            sys.exit(str(e))
+        except KeyboardInterrupt:
+            sys.exit("\nОтменено.")
+        return
     if args.command == "init-config":
         if args.config.exists():
             sys.exit(f"{args.config} уже есть")
         save_config(Config(), args.config)
         print(f"Создан {args.config}")
         return
+    if args.command == "journal":
+        cmd_journal(args)
+        return
     config = load_config(args.config)
     try:
         if args.command == "run":
             asyncio.run(cmd_run(args, config))
+        elif args.command == "bot-test":
+            asyncio.run(run_bot_test(config, args.db))
         elif args.command == "sample":
             cmd_sample(args, config)
         else:
             asyncio.run(cmd_measure(args, config))
-    except (AIConfigError, ValueError) as e:
+    except (AIConfigError, BotError, BotUnavailable, ValueError) as e:
         sys.exit(str(e))
+    except KeyboardInterrupt:
+        sys.exit(0)
 
 
 if __name__ == "__main__":

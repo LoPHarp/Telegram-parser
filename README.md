@@ -20,6 +20,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 | `.venv/bin/python -m parser_core set-key` | сохраняет ключ Anthropic в системном хранилище |
 | `.venv/bin/python -m parser_core measure --ai` | замеряет ещё Haiku и Sonnet (платно) |
 | `.venv/bin/python -m parser_core init-config` | создаёт `config.json`, где меняются списки слов, пороги и описание бригады |
+| `.venv/bin/python -m parser_core set-bot` | сохраняет токен бота и выбирает, в какой чат слать карточки |
+| `.venv/bin/python -m parser_core bot-test` | присылает две проверочные карточки и принимает нажатия кнопок |
+| `.venv/bin/python -m parser_core journal` | показывает последние решения воронки простыми словами |
 | `.venv/bin/python -m pytest` | тесты |
 
 ## Разметка

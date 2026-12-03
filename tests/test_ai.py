@@ -62,7 +62,7 @@ def test_order_goes_through_both_models():
     assert [r["model"] for r in client.requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
     assert Config().crew_description in client.requests[1]["system"][0]["text"]
     assert ai.cost() > 0
-    assert state.db.execute("SELECT reason FROM journal").fetchone() == ("sent",)
+    assert state.recent(1)[0]["reason"] == "sent"
 
 
 def test_haiku_stops_the_message_before_sonnet():
@@ -89,7 +89,7 @@ def test_temporary_errors_are_retried():
 def test_message_is_kept_when_the_api_stays_down():
     decision, _, _, state = run(*[status_error(500)] * 3)
     assert decision.reason == "pending_ai"
-    assert state.db.execute("SELECT text FROM journal").fetchone() == (ORDER,)
+    assert state.recent(1)[0]["text"] == ORDER
 
 
 def test_wrong_schema_is_not_trusted():

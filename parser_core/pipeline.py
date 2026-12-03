@@ -9,6 +9,22 @@ from .models import Group
 from .state import State
 
 
+# the journal in plain words
+REASONS = {
+    "service": "Служебное сообщение или бот",
+    "no_text": "Без текста",
+    "too_short": "Слишком короткое",
+    "duplicate": "Такое уже было",
+    "blacklist": "Автор в чёрном списке",
+    "ad_pattern": "Похоже на рекламу",
+    "no_keywords": "Нет слов про ремонт и стройку",
+    "ai_not_seeking": "Человек не ищет исполнителя",
+    "ai_not_match": "Не подходит бригаде",
+    "pending_ai": "Ждёт проверки",
+    "sent": "Заказ, прислан вам",
+}
+
+
 @dataclass
 class Decision:
     reason: str  # a funnel reason code, or "pending_ai"
@@ -28,7 +44,7 @@ class Pipeline:
     async def process(self, group: Group) -> Decision:
         """Decides on one message and writes the decision to the journal.
 
-        "sent" means it passed every stage; sending the card comes with the bot.
+        "sent" means it passed every stage; the caller then hands it to the Outbox.
         """
         if dropped := self.filters.check(group):
             decision = Decision(*dropped)
@@ -43,7 +59,7 @@ class Pipeline:
         try:
             if not await self._retry(self.ai.seeking, text):
                 return Decision("ai_not_seeking")
-            verdict = await self._retry(self.ai.assess, text)
+            verdict = await self._retry(self.ai.assess, text, self.state.examples())
         except AIUnavailable as e:
             return Decision("pending_ai", str(e))
         if verdict.refused:
@@ -52,10 +68,10 @@ class Pipeline:
             return Decision("ai_not_match", f"уверенность {verdict.confidence:.2f}", verdict)
         return Decision("sent", verdict.title, verdict)
 
-    async def _retry(self, call, text):
+    async def _retry(self, call, *args):
         for delay in self.retry_delays:
             try:
-                return await call(text)
+                return await call(*args)
             except AIUnavailable:
                 await asyncio.sleep(delay)
-        return await call(text)
+        return await call(*args)
