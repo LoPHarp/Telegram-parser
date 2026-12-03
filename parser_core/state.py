@@ -1,4 +1,4 @@
-"""SQLite state: duplicate hashes, blacklist, funnel journal, cards and their marks."""
+"""SQLite state: hashes, blacklist, journal, cards, marks, reading progress, retries."""
 import json
 import sqlite3
 from pathlib import Path
@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS cards (
     parts TEXT, sent_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS marks (card_id INTEGER PRIMARY KEY, kind TEXT, ts INTEGER);
+CREATE TABLE IF NOT EXISTS progress (chat_id INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS seen (chat_id INTEGER, msg_id INTEGER, PRIMARY KEY (chat_id, msg_id));
+CREATE TABLE IF NOT EXISTS retries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payload TEXT, next_try INTEGER, attempts INTEGER NOT NULL DEFAULT 1
+);
 """
 
 
@@ -92,6 +98,41 @@ class State:
             " ORDER BY m.ts DESC, m.card_id DESC LIMIT ?", (limit,))
         labels = {"no": "не заказ", "ad": "реклама"}
         return [(row["text"], labels[row["kind"]]) for row in rows]
+
+    def last_id(self, chat_id: int) -> int | None:
+        row = self.db.execute("SELECT last_id FROM progress WHERE chat_id = ?",
+                              (chat_id,)).fetchone()
+        return row["last_id"] if row else None
+
+    def set_last_id(self, chat_id: int, msg_id: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO progress VALUES (?, ?)", (chat_id, msg_id))
+
+    def is_seen(self, chat_id: int, msg_id: int) -> bool:
+        query = "SELECT 1 FROM seen WHERE chat_id = ? AND msg_id = ?"
+        return self.db.execute(query, (chat_id, msg_id)).fetchone() is not None
+
+    def mark_seen(self, chat_id: int, msg_id: int) -> None:
+        self.db.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)", (chat_id, msg_id))
+
+    def purge_seen(self, keep: int = 1000) -> None:
+        """Ids well below the last processed one are never asked for again."""
+        self.db.execute("DELETE FROM seen WHERE msg_id < (SELECT last_id - ? FROM progress"
+                        " WHERE progress.chat_id = seen.chat_id)", (keep,))
+
+    def add_retry(self, payload: str, next_try: int) -> None:
+        self.db.execute("INSERT INTO retries (payload, next_try) VALUES (?, ?)",
+                        (payload, next_try))
+
+    def due_retry(self, now: int):
+        query = "SELECT * FROM retries WHERE next_try <= ? ORDER BY id LIMIT 1"
+        return self.db.execute(query, (now,)).fetchone()
+
+    def postpone_retry(self, retry_id: int, next_try: int) -> None:
+        self.db.execute("UPDATE retries SET next_try = ?, attempts = attempts + 1 WHERE id = ?",
+                        (next_try, retry_id))
+
+    def drop_retry(self, retry_id: int) -> None:
+        self.db.execute("DELETE FROM retries WHERE id = ?", (retry_id,))
 
     def commit(self) -> None:
         self.db.commit()

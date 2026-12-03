@@ -22,6 +22,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 | `.venv/bin/python -m parser_core init-config` | создаёт `config.json`, где меняются списки слов, пороги и описание бригады |
 | `.venv/bin/python -m parser_core set-bot` | сохраняет токен бота и выбирает, в какой чат слать карточки |
 | `.venv/bin/python -m parser_core bot-test` | присылает две проверочные карточки и принимает нажатия кнопок |
+| `.venv/bin/python -m parser_core set-api` | сохраняет `api_id` и `api_hash` с my.telegram.org |
+| `.venv/bin/python -m parser_core login` | вход в читающий аккаунт по QR-коду |
+| `.venv/bin/python -m parser_core chats` | выбор чатов, которые слушать |
+| `.venv/bin/python -m parser_core listen` | слушает чаты, догоняет пропущенное, шлёт заказы боту |
 | `.venv/bin/python -m parser_core journal` | показывает последние решения воронки простыми словами |
 | `.venv/bin/python -m pytest` | тесты |
 

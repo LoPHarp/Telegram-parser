@@ -11,7 +11,7 @@ LONG = "Нужен мастер положить плитку в ванной и
 
 @pytest.fixture
 def filters():
-    return Filters(Config(), State())
+    return Filters(Config(keywords_enabled=True), State())
 
 
 def reason(filters, g):
@@ -89,3 +89,9 @@ def test_config_roundtrip_and_typos(tmp_path):
     path.write_text('{"min_lenght": 5}')
     with pytest.raises(ValueError, match="min_lenght"):
         load_config(path)
+
+
+@pytest.mark.parametrize("text", ["Нужно зашпаклевать стену, жду цену в лс",
+                                  "надо перекрасить фасад", "потрібно відшліфувати підлогу"])
+def test_keywords_are_found_after_verb_prefixes(text):
+    assert Filters(Config(keywords_enabled=True), State()).has_keywords(text)

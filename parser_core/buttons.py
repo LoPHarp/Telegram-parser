@@ -7,8 +7,13 @@ from .delivery import Outbox
 from .state import State
 
 KINDS = {"no": "не заказ", "ad": "реклама"}
-ANSWERS = {"no": "Отмечено: не заказ", "ad": "Отмечено: реклама. Автора больше не покажу"}
+ANSWERS = {"no": "Отмечено: не заказ", "ad": "Отмечено: реклама"}
 log = logging.getLogger(__name__)
+
+
+def _can_block(card) -> bool:
+    """A post signed by the chat itself has no author: blocking it would mute the whole chat."""
+    return card["author_id"] not in (None, f"channel{card['chat_id']}")
 
 
 class Buttons:
@@ -53,13 +58,16 @@ class Buttons:
             return
         kind, _, number = query.get("data", "").partition(":")
         card = self.state.card(int(number)) if kind in KINDS and number.isdigit() else None
+        blocked = False
         if card:
             self.state.mark(card["id"], kind)
-            if kind == "ad" and card["author_id"]:
+            if blocked := kind == "ad" and _can_block(card):
                 self.state.block(card["author_id"])
             self.state.commit()
             self.on_mark(card, KINDS[kind])
-        text = ANSWERS[kind] if card else "Эта карточка уже не найдена"
+        text = ANSWERS.get(kind) if card else "Эта карточка уже не найдена"
+        if card and blocked:
+            text += ". Автора больше не покажу"
         try:
             await self.bot.call("answerCallbackQuery",
                                 {"callback_query_id": query["id"], "text": text})

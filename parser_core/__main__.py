@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .account import choose_chats, login, set_api, single_instance
 from .ai import AI, AIConfigError
 from .bot import BotError, BotUnavailable
 from .bot_setup import connect_bot
@@ -16,8 +17,12 @@ from .config import Config, get_api_key, load_config, save_config, set_api_key
 from .export_reader import find_exports
 from .measure import measure_ai, measure_free, read_labels
 from .pipeline import REASONS, Pipeline
+from .runner import run_listen
 from .sample import collect, iter_groups, write_sample
 from .state import State
+
+
+LIVE_DB = Path("testdata/run/state.db")
 
 
 def make_ai(config: Config) -> AI:
@@ -122,11 +127,18 @@ def main(argv: list[str] | None = None) -> None:
     measure.add_argument("--ai", action="store_true", help="включить Haiku и Sonnet (платно)")
 
     journal = sub.add_parser("journal", help="последние решения воронки простыми словами")
-    journal.add_argument("--journal", type=Path, default=Path("testdata/run/journal.db"))
+    journal.add_argument("--journal", type=Path, default=LIVE_DB,
+                         help="для прогона выгрузок: testdata/run/journal.db")
     journal.add_argument("--last", type=int, default=30)
 
     bot_test = sub.add_parser("bot-test", help="прислать проверочные карточки и принять кнопки")
     bot_test.add_argument("--db", type=Path, default=Path("testdata/run/bot.db"))
+
+    sub.add_parser("set-api", help="сохранить api_id и api_hash")
+    sub.add_parser("login", help="войти в читающий аккаунт по QR-коду")
+    sub.add_parser("chats", help="выбрать чаты, которые слушать")
+    listen = sub.add_parser("listen", help="слушать чаты и присылать заказы боту")
+    listen.add_argument("--db", type=Path, default=LIVE_DB)
 
     sub.add_parser("set-key", help="сохранить ключ Anthropic в системном хранилище")
     sub.add_parser("set-bot", help="сохранить токен бота и выбрать, куда слать карточки")
@@ -141,6 +153,14 @@ def main(argv: list[str] | None = None) -> None:
         try:
             asyncio.run(connect_bot(args.config))
         except (BotError, BotUnavailable, ValueError) as e:
+            sys.exit(str(e))
+        except KeyboardInterrupt:
+            sys.exit("\nОтменено.")
+        return
+    if args.command == "set-api":
+        try:
+            set_api(args.config)
+        except ValueError as e:
             sys.exit(str(e))
         except KeyboardInterrupt:
             sys.exit("\nОтменено.")
@@ -160,6 +180,14 @@ def main(argv: list[str] | None = None) -> None:
             asyncio.run(cmd_run(args, config))
         elif args.command == "bot-test":
             asyncio.run(run_bot_test(config, args.db))
+        elif args.command == "listen":
+            asyncio.run(run_listen(config, make_ai(config), args.db))
+        elif args.command == "login":
+            with single_instance():
+                asyncio.run(login(config))
+        elif args.command == "chats":
+            with single_instance():
+                asyncio.run(choose_chats(config, args.config))
         elif args.command == "sample":
             cmd_sample(args, config)
         else:

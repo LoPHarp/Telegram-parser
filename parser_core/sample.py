@@ -3,6 +3,7 @@ import csv
 import json
 import random
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from .config import Config
@@ -55,7 +56,8 @@ def iter_groups(paths: list[Path], config: Config):
 def collect(paths: list[Path], config: Config, since: int = 0, seed: int = 1) -> list[tuple]:
     """Reservoir sampling per stratum, so memory does not grow with the chat."""
     rng = random.Random(seed)
-    filters = Filters(config, State())
+    # the strata need the word list even when the filter is switched off
+    filters = Filters(replace(config, keywords_enabled=True), State())
     picked: dict[str, list[tuple[str, Group, str | None]]] = {name: [] for name in QUOTAS}
     seen = dict.fromkeys(QUOTAS, 0)
     texts: set[str] = set()

@@ -39,9 +39,24 @@ def _looks_like_phone(candidate: str) -> bool:
                                                 "96", "97", "99") and " - " not in candidate
 
 
-def stem_pattern(stems: list[str]) -> re.Pattern | None:
-    """Matches any of the stems at the start of a word."""
-    parts = [re.escape(normalize(s)).replace(r"\ ", r"\s+") for s in stems if normalize(s)]
-    if not parts:
+# Russian and Ukrainian verb prefixes: «шпакл» must also find «зашпаклевать»
+_PREFIXES = ("пере", "пред", "обо", "отъ", "воз", "вос", "раз", "рас", "роз", "про", "под",
+             "під", "від", "при", "за", "по", "от", "вы", "ви", "на", "до", "из", "об", "со",
+             "зі", "у", "с", "з")
+_PREFIXED = re.compile(r"[а-яіїєґ]{4,}")  # short and English stems stay strict
+
+
+def stem_pattern(stems: list[str], prefixes: bool = False) -> re.Pattern | None:
+    """Matches any of the stems at the start of a word, optionally after verb prefixes."""
+    plain, prefixed = [], []
+    for stem in filter(None, map(normalize, stems)):
+        part = re.escape(stem).replace(r"\ ", r"\s+")
+        (prefixed if prefixes and _PREFIXED.match(stem) else plain).append(part)
+    groups = []
+    if plain:
+        groups.append("|".join(plain))
+    if prefixed:
+        groups.append(f"(?:{'|'.join(_PREFIXES)}){{0,2}}(?:{'|'.join(prefixed)})")
+    if not groups:
         return None
-    return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")")
+    return re.compile(r"(?<!\w)(?:" + "|".join(groups) + r")")

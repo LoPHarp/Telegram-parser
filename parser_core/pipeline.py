@@ -55,6 +55,13 @@ class Pipeline:
         self.state.log(group, decision.reason, decision.detail)
         return decision
 
+    async def recheck(self, group: Group) -> Decision:
+        """Repeats only the AI stages: the free filters already passed."""
+        decision = await self._ask_ai(group.text)
+        if decision.reason != "pending_ai":
+            self.state.log(group, decision.reason, decision.detail)
+        return decision
+
     async def _ask_ai(self, text: str) -> Decision:
         try:
             if not await self._retry(self.ai.seeking, text):

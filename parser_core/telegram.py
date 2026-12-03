@@ -1,0 +1,159 @@
+"""The reading account. This module only reads.
+
+Nothing here sends, joins, or marks anything as read, and it must stay so.
+"""
+import asyncio
+import logging
+import platform
+from dataclasses import dataclass
+
+from telethon import TelegramClient, events, utils
+from telethon.errors import FloodWaitError
+from telethon.sessions import StringSession
+from telethon.tl import types
+
+from .config import Config
+from .models import Message
+
+log = logging.getLogger(__name__)
+CATCH_UP_CAP = 3000  # per chat, so a huge chat cannot eat the memory
+
+
+@dataclass
+class Chat:
+    id: int  # marked id, as Telethon uses it (-100... for channels and supergroups)
+    title: str
+    username: str
+    type: str  # e.g. "public_supergroup", "private_group"
+    entity: object = None
+
+
+def make_client(config: Config, session: str) -> TelegramClient:
+    if not config.api_id or not config.api_hash:
+        raise ValueError("Нет api_id и api_hash. Выполните: python -m parser_core set-api")
+    return TelegramClient(
+        StringSession(session), config.api_id, config.api_hash,
+        device_model="TelegramParser", app_version="1.0", system_version=platform.system(),
+        connection_retries=None, retry_delay=5,  # the app runs around the clock
+        sequential_updates=True,  # keeps one author's messages in order
+    )
+
+
+def _username(entity) -> str:
+    if name := getattr(entity, "username", None):
+        return name
+    for extra in getattr(entity, "usernames", None) or []:
+        if extra.active:
+            return extra.username
+    return ""
+
+
+def describe_chat(marked_id: int, entity) -> Chat | None:
+    """None for private conversations: only groups and channels can be listened to."""
+    if isinstance(entity, types.Channel):
+        kind = "channel" if entity.broadcast else "supergroup"
+    elif isinstance(entity, types.Chat) and not (entity.migrated_to or entity.left):
+        kind = "group"
+    else:
+        return None
+    username = _username(entity)
+    visibility = "public" if username else "private"
+    return Chat(marked_id, entity.title, username, f"{visibility}_{kind}", entity)
+
+
+def to_message(raw, chat: Chat, sender) -> Message:
+    bare = utils.resolve_id(chat.id)[0]
+    author_id, name, username, is_bot = None, "", "", False
+    if isinstance(sender, types.User):
+        author_id = f"user{sender.id}"
+        name = utils.get_display_name(sender)
+        username, is_bot = _username(sender), bool(sender.bot)
+    elif sender is not None:  # somebody writes in the name of a channel
+        author_id = f"channel{sender.id}"
+        name = getattr(raw, "post_author", None) or getattr(sender, "title", "")
+    elif chat.type.endswith("channel"):
+        author_id = f"channel{bare}"
+        name = getattr(raw, "post_author", None) or chat.title
+    media = getattr(raw, "media", None)
+    return Message(
+        chat_id=bare, chat_title=chat.title, chat_type=chat.type, chat_username=chat.username,
+        msg_id=raw.id, date=int(raw.date.timestamp()),
+        author_id=author_id, author_name=name, author_username=username, author_is_bot=is_bot,
+        text=getattr(raw, "message", "") or "",
+        has_media=media is not None and not isinstance(media, types.MessageMediaWebPage),
+        grouped_id=getattr(raw, "grouped_id", None),
+        is_service=isinstance(raw, types.MessageService),
+        outgoing=bool(getattr(raw, "out", False)),
+    )
+
+
+async def patiently(request):
+    """Runs the request; when Telegram asks to wait, waits and repeats."""
+    while True:
+        try:
+            return await request()
+        except FloodWaitError as e:
+            log.warning("Telegram asks to wait %s s", e.seconds)
+            await asyncio.sleep(e.seconds + 1)
+
+
+class TelegramSource:
+    def __init__(self, client: TelegramClient):
+        self.client = client
+        self._chats: dict[int, Chat] = {}  # by bare id
+
+    async def chats(self) -> list[Chat]:
+        """All groups and channels of the account. Also fills Telethon's entity cache."""
+        dialogs = await patiently(self.client.get_dialogs)
+        found = [chat for d in dialogs if (chat := describe_chat(d.id, d.entity))]
+        self._chats = {utils.resolve_id(c.id)[0]: c for c in found}
+        return found
+
+    async def _convert(self, raw, chat: Chat) -> Message:
+        return to_message(raw, chat, await patiently(raw.get_sender))
+
+    async def latest_id(self, chat: Chat) -> int:
+        found = await patiently(lambda: self.client.get_messages(chat.entity, limit=1))
+        return found[0].id if found else 0
+
+    async def messages_after(self, chat: Chat, last_id: int, since: float) -> list[Message]:
+        """Messages newer than both the id and the time, oldest first."""
+        async def fetch():
+            found = []
+            async for raw in self.client.iter_messages(chat.entity, min_id=last_id,
+                                                       limit=CATCH_UP_CAP):
+                if raw.date.timestamp() < since:
+                    break
+                found.append(raw)
+            return found
+
+        return [await self._convert(raw, chat) for raw in reversed(await patiently(fetch))]
+
+    async def photos(self, chat_id: int, msg_ids: list[int], limit: int) -> list[bytes]:
+        """Photos of these messages (chat_id is the bare id). Videos are not downloaded."""
+        entity = self._chats[chat_id].entity
+        found = await patiently(lambda: self.client.get_messages(entity, ids=list(msg_ids)))
+        photos = []
+        for raw in found:
+            if len(photos) < limit and raw and isinstance(raw.media, types.MessageMediaPhoto):
+                if data := await patiently(lambda: self.client.download_media(raw, file=bytes)):
+                    photos.append(data)
+        return photos
+
+    def listen(self, chats: list[Chat], callback) -> None:
+        by_id = {c.id: c for c in chats}
+
+        async def handler(event):
+            if chat := by_id.get(event.chat_id):
+                callback(await self._convert(event.message, chat))
+
+        self.client.add_event_handler(
+            handler, events.NewMessage(chats=list(by_id), incoming=True))
+
+    async def logged_in(self) -> bool:
+        return await patiently(self.client.get_me) is not None
+
+    def online(self) -> bool:
+        sender = getattr(self.client, "_sender", None)
+        check = getattr(sender, "_transport_connected", None)
+        return self.client.is_connected() and (check() if check else True)

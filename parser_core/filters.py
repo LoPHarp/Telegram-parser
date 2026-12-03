@@ -9,7 +9,7 @@ class Filters:
     def __init__(self, config: Config, state: State):
         self.config = config
         self.state = state
-        self.keywords = stem_pattern(config.keywords)
+        self.keywords = stem_pattern(config.keywords, prefixes=True)
         self.ads = stem_pattern(config.ad_patterns)
 
     def check(self, group: Group) -> tuple[str, str] | None:

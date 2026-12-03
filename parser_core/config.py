@@ -9,6 +9,7 @@ from .lists import AD_PATTERNS, KEYWORDS
 KEYRING_SERVICE = "TelegramParser"
 KEYRING_API_KEY = "anthropic_api_key"
 KEYRING_BOT_TOKEN = "bot_token"
+KEYRING_SESSION = "telegram_session"
 
 DEFAULT_CREW = (
     "Строительная бригада на Кипре. Берёт любые ремонтные, строительные и монтажные работы "
@@ -25,7 +26,7 @@ class Config:
     short_text_chars: int = 50
     max_links: int = 3  # this many links or more = advertisement
     max_phones: int = 2
-    keywords_enabled: bool = True
+    keywords_enabled: bool = False  # off: any unforeseen word would lose an order
     keywords: list[str] = field(default_factory=lambda: list(KEYWORDS))
     ad_patterns: list[str] = field(default_factory=lambda: list(AD_PATTERNS))
     crew_description: str = DEFAULT_CREW
@@ -34,6 +35,11 @@ class Config:
     sonnet_min_confidence: float = 0.5
     bot_chat_id: int | None = None  # where the bot sends cards
     max_photos: int = 5
+    api_id: int | None = None  # from my.telegram.org
+    api_hash: str = ""
+    chats: list[int] = field(default_factory=list)  # chats to listen to
+    catch_up: bool = True  # read what arrived while the computer was off
+    catch_up_hours: int = 24
     # USD per million tokens: input, output, cache read, cache write
     prices: dict = field(default_factory=lambda: {
         "haiku": [0.10, 0.50, 0.01, 0.125],
@@ -52,18 +58,22 @@ def load_config(path: Path | str = "config.json") -> Config:
     return Config(**data)
 
 
+def _write_private(path: Path, data: dict) -> None:
+    """config.json holds api_id and api_hash: only the owner of the computer may read it."""
+    path.touch(mode=0o600)
+    path.chmod(0o600)  # no effect on Windows, where the user profile is already private
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def save_config(config: Config, path: Path | str) -> None:
-    Path(path).write_text(
-        json.dumps(asdict(config), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    _write_private(Path(path), asdict(config))
 
 
 def update_config(path: Path | str, **values) -> None:
     """Changes only these settings, so the rest keep following the defaults."""
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    path.write_text(json.dumps(data | values, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8")
+    _write_private(path, data | values)
 
 
 def get_bot_token() -> str | None:
@@ -76,6 +86,18 @@ def set_bot_token(token: str) -> None:
     import keyring
 
     keyring.set_password(KEYRING_SERVICE, KEYRING_BOT_TOKEN, token)
+
+
+def get_session() -> str | None:
+    import keyring
+
+    return keyring.get_password(KEYRING_SERVICE, KEYRING_SESSION)
+
+
+def set_session(session: str) -> None:
+    import keyring
+
+    keyring.set_password(KEYRING_SERVICE, KEYRING_SESSION, session)
 
 
 def get_api_key() -> str | None:

@@ -1,0 +1,279 @@
+import asyncio
+import datetime
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from telethon.errors import FloodWaitError
+from telethon.tl import types
+
+from helpers import msg
+from parser_core import telegram
+from parser_core.account import parse_choice, qr_text
+from parser_core.ai import AIConfigError, AIUnavailable, Verdict
+from parser_core.config import Config, update_config
+from parser_core.live import Live
+from parser_core.pipeline import Pipeline
+from parser_core.state import State
+
+NOW = 1_000_000
+CHAT_ID = -1000000000010  # bare id 10
+ORDER = "Нужен мастер положить плитку в ванной"
+
+
+class Clock:
+    def __init__(self):
+        self.now = NOW
+
+    def __call__(self):
+        return self.now
+
+
+class FakeSource:
+    def __init__(self, history=(), latest=100):
+        self.history, self.latest = list(history), latest
+        self.chat = SimpleNamespace(id=CHAT_ID, title="Чат")
+        self.asked_photos = []
+        self.during_catch_up = []
+
+    async def chats(self):
+        return [self.chat, SimpleNamespace(id=-1000000000099, title="Не выбран")]
+
+    def listen(self, chats, callback):
+        self.listened, self.push = chats, callback
+
+    async def latest_id(self, chat):
+        return self.latest
+
+    async def messages_after(self, chat, last_id, since):
+        for message in self.during_catch_up:
+            self.push(message)
+        return [m for m in self.history if m.msg_id > last_id and m.date >= since]
+
+    async def photos(self, chat_id, msg_ids, limit):
+        self.asked_photos.append((chat_id, msg_ids))
+        return [b"jpg"]
+
+
+class FakeAI:
+    def __init__(self, *failures):
+        self.failures, self.texts = list(failures), []
+
+    async def seeking(self, text):
+        if self.failures:
+            raise self.failures.pop(0)
+        self.texts.append(text)
+        return True
+
+    async def assess(self, text, examples=()):
+        return Verdict(match=True, confidence=0.9, title="Плитка")
+
+
+class FakeOutbox:
+    def __init__(self):
+        self.cards = []
+
+    async def deliver(self, group, title, photos=(), missed=False):
+        self.cards.append((group.msg_ids, list(photos), missed))
+        return True
+
+
+def make(source=None, ai=None, state=None, **settings):
+    config = Config(chats=[CHAT_ID], **settings)
+    state = state or State()
+    clock, source = Clock(), source or FakeSource()
+    ai, outbox = ai or FakeAI(), FakeOutbox()
+    live = Live(config, state, source, Pipeline(config, state, ai, retry_delays=()), outbox,
+                say=lambda text: None, chat_pause=0, clock=clock)
+    return live, source, outbox, clock
+
+
+def run(coroutine):
+    return asyncio.run(coroutine)
+
+
+def settle(live, clock, seconds=30):
+    clock.now += seconds
+    run(live.step())
+
+
+def order(msg_id=101, text=ORDER, date=NOW, **extra):
+    return msg(text, msg_id=msg_id, date=date, **extra)
+
+
+def test_new_chat_starts_from_the_latest_message():
+    live, source, outbox, clock = make(FakeSource(history=[order(50)]))
+    run(live.start())
+    settle(live, clock)
+    assert live.state.last_id(10) == 100 and outbox.cards == []
+    assert source.listened == [source.chat]  # only the chosen chat
+
+
+def test_live_messages_are_glued_and_sent_once():
+    live, source, outbox, clock = make()
+    run(live.start())
+    first, second = order(101, "Нужен мастер", has_media=True), order(102, "положить плитку")
+    source.push(first)
+    source.push(second)
+    source.push(first)  # delivered twice by Telegram
+    run(live.step())
+    assert outbox.cards == []  # the author may still be typing
+    settle(live, clock)
+    assert outbox.cards == [([101, 102], [b"jpg"], False)]
+    assert live.state.last_id(10) == 102
+    source.push(second)
+    settle(live, clock)
+    assert len(outbox.cards) == 1
+
+
+def test_missed_messages_are_marked_and_old_ones_skipped():
+    state = State()
+    state.set_last_id(10, 100)
+    history = [order(101, ORDER + " старый", date=NOW - 90_000, author="a"),
+               order(102, date=NOW - 3600, author="b")]
+    source = FakeSource(history)
+    source.during_catch_up = [history[1], order(103, "Нужен электрик срочно", author="c")]
+    live, _, outbox, clock = make(source, state=state)
+    run(live.start())
+    settle(live, clock)
+    assert [(ids, missed) for ids, _, missed in outbox.cards] == [([102], True), ([103], False)]
+    assert state.last_id(10) == 103
+
+
+def test_catch_up_can_be_turned_off():
+    state = State()
+    state.set_last_id(10, 90)
+    live, _, outbox, clock = make(FakeSource(history=[order(95)]), state=state, catch_up=False)
+    run(live.start())
+    settle(live, clock)
+    assert outbox.cards == [] and state.last_id(10) == 100
+
+
+def test_waiting_message_holds_the_progress_back():
+    live, source, _, clock = make()
+    run(live.start())
+    source.push(order(101, author="slow"))
+    clock.now += 20
+    source.push(order(102, "Нужен электрик срочно", author="fast", date=NOW + 20))
+    source.push(order(103, "ок", author=None, date=NOW + 20))  # decided at once
+    run(live.step())
+    assert live.state.last_id(10) == 100  # 101 and 102 are still waiting
+    settle(live, clock, 10)  # only 101 is due
+    assert live.state.last_id(10) == 101
+
+
+@pytest.mark.parametrize("failure", [AIUnavailable("down"), AIConfigError("no money")])
+def test_message_waits_for_the_ai_and_is_not_lost(failure):
+    live, source, outbox, clock = make(ai=FakeAI(failure))
+    run(live.start())
+    source.push(order())
+    settle(live, clock)
+    assert outbox.cards == [] and live.state.recent(1)[0]["reason"] == "pending_ai"
+    settle(live, clock, 61)
+    assert [ids for ids, *_ in outbox.cards] == [[101]]
+    assert live.state.due_retry(NOW * 2) is None
+
+
+def test_broken_chat_does_not_stop_the_start():
+    class Broken(FakeSource):
+        async def latest_id(self, chat):
+            raise RuntimeError("private now")
+
+    live, source, outbox, clock = make(Broken())
+    run(live.start())
+    source.push(order())
+    settle(live, clock)
+    assert len(outbox.cards) == 1
+
+
+def channel(broadcast=False, username=None):
+    return types.Channel(id=10, title="Кипр ремонт", photo=types.ChatPhotoEmpty(),
+                         date=None, broadcast=broadcast, megagroup=not broadcast,
+                         username=username)
+
+
+def raw(media=None, **extra):
+    data = {"id": 7, "message": ORDER, "media": media, "out": False, "grouped_id": None,
+            "post_author": None,
+            "date": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)}
+    return SimpleNamespace(**(data | extra))
+
+
+def test_telegram_message_is_converted():
+    chat = telegram.describe_chat(CHAT_ID, channel(username="cy_chat"))
+    assert (chat.type, chat.username) == ("public_supergroup", "cy_chat")
+    user = types.User(id=5, first_name="Иван", last_name="П", username="ivan", bot=False)
+    message = telegram.to_message(raw(), chat, user)
+    assert (message.chat_id, message.msg_id, message.text) == (10, 7, ORDER)
+    assert (message.author_id, message.author_name, message.author_username) == \
+        ("user5", "Иван П", "ivan")
+
+
+def test_channel_post_belongs_to_the_channel():
+    chat = telegram.describe_chat(CHAT_ID, channel(broadcast=True))
+    message = telegram.to_message(raw(), chat, chat.entity)
+    assert chat.type == "private_channel"
+    assert (message.author_id, message.author_username) == ("channel10", "")
+    assert telegram.describe_chat(5, types.User(id=5)) is None
+
+
+def test_flood_wait_is_obeyed(monkeypatch):
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    async def request():
+        if not slept:
+            raise FloodWaitError(request=None, capture=7)
+        return "ok"
+
+    monkeypatch.setattr(telegram.asyncio, "sleep", sleep)
+    assert run(telegram.patiently(request)) == "ok" and slept == [8]
+
+
+def test_reading_only_the_new_part_of_history():
+    when = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc)
+
+    class Client:
+        """Has only what reading needs: any other call would fail the test."""
+
+        async def iter_messages(self, entity, min_id, limit):
+            for number, age in ((105, 10), (104, 20), (103, 5000)):  # newest first
+                item = raw(id=number, date=when(NOW - age))
+                item.get_sender = self.nobody
+                yield item
+
+        async def nobody(self):
+            return None
+
+    chat = telegram.describe_chat(CHAT_ID, channel())
+    found = run(telegram.TelegramSource(Client()).messages_after(chat, 100, NOW - 3600))
+    assert [m.msg_id for m in found] == [104, 105]
+
+
+def test_nothing_in_the_reader_can_send_or_mark_as_read():
+    code = Path(telegram.__file__).read_text(encoding="utf-8")
+    for forbidden in ("send_", "send(", "read_acknowledge", "mark_read", "JoinChannel",
+                      "ImportChatInvite", "forward_messages", "delete_", "edit_"):
+        assert forbidden not in code
+
+
+def test_chat_numbers_are_checked():
+    assert parse_choice("3, 1 3", 5) == [1, 3]
+    with pytest.raises(ValueError):
+        parse_choice("9", 5)
+
+
+def test_qr_code_is_drawn():
+    assert qr_text("tg://login?token=abc").count("\n") > 10
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_config_with_api_hash_is_private(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{}")
+    path.chmod(0o664)
+    update_config(path, api_hash="a" * 32)
+    assert path.stat().st_mode & 0o077 == 0

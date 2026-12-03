@@ -1,4 +1,5 @@
 """Sends cards and keeps the ones that could not be sent yet."""
+import asyncio
 import json
 import logging
 import time
@@ -18,24 +19,27 @@ class Outbox:
         self.state = state
         self.chat_id = chat_id
         self.max_photos = max_photos
+        self._lock = asyncio.Lock()  # a retry must not send a card that is on its way
 
     async def deliver(self, group: Group, title: str, photos: Sequence[bytes] = (),
                       missed: bool = False) -> bool:
         """Saves the card first, so it survives a lost connection. True if it went out."""
-        card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)))
-        self.state.commit()
-        return await self._send(card_id, photos)
+        async with self._lock:
+            card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)))
+            self.state.commit()
+            return await self._send(card_id, photos)
 
     async def flush(self) -> int:
         """Retries unsent cards, oldest first. Their photos are not kept."""
         sent = 0
-        for card_id in self.state.unsent_cards():
-            try:
-                if not await self._send(card_id, ()):
-                    break  # no connection: the others would fail too
-                sent += 1
-            except BotError as e:  # this card is refused; do not hold the rest
-                log.warning("card %s not sent: %s", card_id, e)
+        async with self._lock:
+            for card_id in self.state.unsent_cards():
+                try:
+                    if not await self._send(card_id, ()):
+                        break  # no connection: the others would fail too
+                    sent += 1
+                except BotError as e:  # this card is refused; do not hold the rest
+                    log.warning("card %s not sent: %s", card_id, e)
         return sent
 
     async def _send(self, card_id: int, photos: Sequence[bytes]) -> bool:
