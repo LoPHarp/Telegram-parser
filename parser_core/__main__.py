@@ -1,0 +1,135 @@
+"""Command line: python -m parser_core <command>."""
+import argparse
+import asyncio
+import collections
+import getpass
+import sys
+import time
+from pathlib import Path
+
+from .ai import AI, AIConfigError
+from .config import Config, get_api_key, load_config, save_config, set_api_key
+from .export_reader import find_exports
+from .measure import measure_ai, measure_free, read_labels
+from .pipeline import Pipeline
+from .sample import collect, iter_groups, write_sample
+from .state import State
+
+
+def make_ai(config: Config) -> AI:
+    import anthropic
+
+    key = get_api_key()
+    if not key:
+        sys.exit("Нет ключа Anthropic. Выполните: python -m parser_core set-key")
+    return AI(config, anthropic.AsyncAnthropic(api_key=key))
+
+
+def exports(args) -> list[Path]:
+    paths = find_exports(args.exports)
+    if not paths:
+        sys.exit(f"Нет выгрузок в {args.exports}")
+    return paths
+
+
+async def cmd_run(args, config: Config) -> None:
+    args.journal.parent.mkdir(parents=True, exist_ok=True)
+    args.journal.unlink(missing_ok=True)  # every replay starts from a clean state
+    state = State(args.journal)
+    ai = make_ai(config) if args.ai else None
+    pipeline = Pipeline(config, state, ai)
+    counts, chats, messages, asked = collections.Counter(), set(), 0, 0
+    started = time.monotonic()
+    for group in iter_groups(exports(args), config):
+        if ai and asked >= args.limit:
+            pipeline.ai = None  # the rest stays pending_ai, no more spending
+        decision = await pipeline.process(group)
+        asked += decision.reason in ("ai_not_seeking", "ai_not_match", "sent")
+        counts[decision.reason] += 1
+        messages += len(group.messages)
+        chats.add(group.first.chat_id)
+        if sum(counts.values()) % 5000 == 0:
+            state.commit()
+    state.close()
+    total = sum(counts.values())
+    print(f"Чатов: {len(chats)}, сообщений: {messages}, после склейки: {total}")
+    for reason, number in counts.most_common():
+        print(f"  {reason:15} {number:8}  {number / total:6.1%}")
+    if ai:
+        print(f"Потрачено примерно ${ai.cost():.3f}")
+    print(f"Время: {time.monotonic() - started:.0f} с. Журнал: {args.journal}")
+
+
+def cmd_sample(args, config: Config) -> None:
+    if args.out.exists() and not args.force:
+        sys.exit(f"{args.out} уже есть (там может быть разметка). Замена: --force")
+    since = int(time.time()) - args.since_days * 86400 if args.since_days else 0
+    rows = collect(exports(args), config, since=since, seed=args.seed)
+    write_sample(rows, args.out)
+    counts = collections.Counter(r[0] for r in rows)
+    print(f"Записано строк: {len(rows)} в {args.out}")
+    for name, number in counts.items():
+        print(f"  {name:15} {number}")
+
+
+async def cmd_measure(args, config: Config) -> None:
+    rows = read_labels(args.sample)
+    if not rows:
+        sys.exit(f"В {args.sample} нет ни одной метки")
+    orders = sum(r[2] for r in rows)
+    print(f"Размечено: {len(rows)}, из них заказов: {orders}")
+    print("\n".join(measure_free(rows, config)))
+    if args.ai:
+        print("\n".join(await measure_ai(rows, config, make_ai(config))))
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m parser_core")
+    parser.add_argument("--config", type=Path, default=Path("config.json"))
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="прогнать выгрузки через воронку")
+    run.add_argument("--exports", type=Path, default=Path("testdata/exports"))
+    run.add_argument("--journal", type=Path, default=Path("testdata/run/journal.db"))
+    run.add_argument("--ai", action="store_true", help="включить Haiku и Sonnet (платно)")
+    run.add_argument("--limit", type=int, default=50, help="сколько сообщений отдать ИИ")
+
+    sample = sub.add_parser("sample", help="собрать CSV для разметки")
+    sample.add_argument("--exports", type=Path, default=Path("testdata/exports"))
+    sample.add_argument("--out", type=Path, default=Path("testdata/sample.csv"))
+    sample.add_argument("--since-days", type=int, default=365)
+    sample.add_argument("--seed", type=int, default=1)
+    sample.add_argument("--force", action="store_true")
+
+    measure = sub.add_parser("measure", help="замерить этапы по разметке")
+    measure.add_argument("--sample", type=Path, default=Path("testdata/sample.csv"))
+    measure.add_argument("--ai", action="store_true", help="включить Haiku и Sonnet (платно)")
+
+    sub.add_parser("set-key", help="сохранить ключ Anthropic в системном хранилище")
+    sub.add_parser("init-config", help="создать config.json с настройками по умолчанию")
+
+    args = parser.parse_args(argv)
+    if args.command == "set-key":
+        set_api_key(getpass.getpass("Ключ Anthropic (ввод не виден): ").strip())
+        print("Ключ сохранён.")
+        return
+    if args.command == "init-config":
+        if args.config.exists():
+            sys.exit(f"{args.config} уже есть")
+        save_config(Config(), args.config)
+        print(f"Создан {args.config}")
+        return
+    config = load_config(args.config)
+    try:
+        if args.command == "run":
+            asyncio.run(cmd_run(args, config))
+        elif args.command == "sample":
+            cmd_sample(args, config)
+        else:
+            asyncio.run(cmd_measure(args, config))
+    except (AIConfigError, ValueError) as e:
+        sys.exit(str(e))
+
+
+if __name__ == "__main__":
+    main()
