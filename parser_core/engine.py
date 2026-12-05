@@ -38,6 +38,10 @@ RETRY_PAUSE = 15
 EXPORT_PAUSE = 300
 
 
+NO_CREW_NOTE = ("Опишите в настройках, какие заказы вам нужны. "
+                "Пока присылаются все, где кто-то ищет исполнителя.")
+
+
 class UserError(Exception):
     """The text is shown to the user as is."""
 
@@ -276,7 +280,8 @@ class Engine:
         midnight = datetime.datetime.combine(datetime.date.today(), datetime.time())
         return {
             "status": self.status,
-            "problem": next(iter(self.problems.values()), ""),
+            "problem": next(iter(self.problems.values()), "") or (
+                "" if self.config.crew_description.strip() else NO_CREW_NOTE),
             "last_message": self.last_message,
             "counts": self.state.counts(int(midnight.timestamp())),
             "orders": [_entry(row) for row in self.state.entries("orders", limit=3)],

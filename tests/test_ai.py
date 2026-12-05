@@ -112,3 +112,13 @@ def test_truncated_answer_is_retried():
         stop_reason="max_tokens", content=[], usage=answer({}).usage)))
     with pytest.raises(AIUnavailable):
         asyncio.run(ai.seeking(ORDER))
+
+
+def test_empty_description_still_gives_the_model_a_rule():
+    from parser_core.ai import NO_CREW
+    client = FakeClient(answer(VERDICT), answer(VERDICT))
+    asyncio.run(AI(Config(), client).assess(ORDER))
+    asyncio.run(AI(Config(crew_description="Берём только плитку"), client).assess(ORDER))
+    empty, filled = (r["system"][0]["text"] for r in client.requests)
+    assert NO_CREW in empty
+    assert "Берём только плитку" in filled and NO_CREW not in filled

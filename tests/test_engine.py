@@ -316,3 +316,14 @@ def test_journal_files_are_written(world, tmp_path):
 
     world.run(scenario)  # leaving the program brings the files up to date
     assert len((tmp_path / "journal/all.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_empty_description_is_pointed_out(world):
+    async def scenario(engine):
+        await world.status("working")
+        await engine.update({"crew_description": ""})
+        assert "Опишите в настройках" in (await engine.home())["problem"]
+        await engine.update({"crew_description": "Берём ремонт"})
+        assert (await engine.home())["problem"] == ""
+
+    world.run(scenario)

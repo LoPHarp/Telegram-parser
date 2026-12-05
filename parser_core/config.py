@@ -11,10 +11,6 @@ KEYRING_API_KEY = "anthropic_api_key"
 KEYRING_BOT_TOKEN = "bot_token"
 KEYRING_SESSION = "telegram_session"
 
-DEFAULT_CREW = (
-    "Берём любые ремонтные, строительные и монтажные работы "
-    "любого размера: от мелкого ремонта до дома под ключ."
-)
 
 
 @dataclass
@@ -30,7 +26,7 @@ class Config:
     keywords: list[str] = field(default_factory=lambda: list(KEYWORDS))
     stop_words: list[str] = field(default_factory=list)  # a message with one is ignored
     ad_patterns: list[str] = field(default_factory=lambda: list(AD_PATTERNS))
-    crew_description: str = DEFAULT_CREW
+    crew_description: str = ""  # written by the user in the app, never shipped
     haiku_model: str = "claude-haiku-5-5"
     sonnet_model: str = "claude-sonnet-5-5"
     sonnet_min_confidence: float = 0.5
