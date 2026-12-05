@@ -8,14 +8,20 @@ import pytest
 
 from helpers import group
 from parser_core.ai import AI, AIConfigError, AIUnavailable
+from parser_core.blocks import AnswerField, Block, Condition
 from parser_core.config import BotConfig as Config
 from parser_core.pipeline import Pipeline
 from parser_core.state import State
 
 ORDER = "Нужен мастер положить плитку в ванной"
-VERDICT = {"match": True, "confidence": 0.9, "title": "Плитка в ванной", "summary": "s",
-           "work_type": "плитка", "size": "small", "district": None, "budget": None,
-           "urgency": None}
+SEEKING = {"f1": True}
+VERDICT = {"f1": True, "f2": 0.9, "f3": "Плитка в ванной", "f4": "s", "f5": "плитка",
+           "f6": "мелкий", "f7": "", "f8": "", "f9": ""}
+
+
+def text_answer(text):
+    return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)],
+                           usage=answer({}).usage)
 
 
 def answer(data, stop="end_turn"):
@@ -50,30 +56,37 @@ class FakeClient:
 
 def run(*script, text=ORDER):
     client, state = FakeClient(*script), State()
-    ai = AI(Config(), client)
-    pipeline = Pipeline(Config(), state, ai, retry_delays=(0, 0))
+    ai = AI(client)
+    pipeline = Pipeline(Config(id="b"), state, ai, retry_delays=(0, 0))
     decision = asyncio.run(pipeline.process(group(text)))
     return decision, client, ai, state
 
 
-def test_order_goes_through_both_models():
-    decision, client, ai, state = run(answer({"seeking": True}), answer(VERDICT))
-    assert decision.reason == "sent" and decision.verdict.title == "Плитка в ванной"
+def test_order_goes_through_both_blocks():
+    decision, client, ai, state = run(answer(SEEKING), answer(VERDICT))
+    assert decision.reason == "sent" and decision.detail == "Плитка в ванной"
     assert [r["model"] for r in client.requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
-    assert Config().crew_description in client.requests[1]["system"][0]["text"]
+    prompt = client.requests[1]["messages"][0]["content"]
+    assert f"<данные>{ORDER}</данные>" in prompt and "{{" not in prompt
+    assert client.requests[0]["thinking"] == {"type": "disabled"}
+    assert client.requests[1]["fallbacks"] == "default"
     assert ai.cost() > 0
-    assert state.recent(1)[0]["reason"] == "sent"
+    row = state.recent(1)[0]
+    assert row["reason"] == "sent"
+    steps = json.loads(row["verdict"])
+    assert steps[1]["fields"]["заголовок"] == "Плитка в ванной"
 
 
-def test_haiku_stops_the_message_before_sonnet():
-    decision, client, *_ = run(answer({"seeking": False}))
-    assert decision.reason == "ai_not_seeking" and len(client.requests) == 1
+def test_first_block_stops_the_message_before_the_second():
+    decision, client, *_ = run(answer({"f1": False}))
+    assert decision.reason == "ai_dropped" and len(client.requests) == 1
+    assert decision.detail == "блок 1 «Ищет исполнителя?»: ищет исполнителя: нет"
 
 
-@pytest.mark.parametrize("change", [{"match": False}, {"confidence": 0.2}])
-def test_sonnet_can_reject(change):
-    decision, *_ = run(answer({"seeking": True}), answer(VERDICT | change))
-    assert decision.reason == "ai_not_match"
+@pytest.mark.parametrize("change", [{"f1": False}, {"f2": 0.2}])
+def test_second_block_can_reject(change):
+    decision, *_ = run(answer(SEEKING), answer(VERDICT | change))
+    assert decision.reason == "ai_dropped" and decision.detail.startswith("блок 2")
 
 
 def test_free_stages_do_not_call_the_models():
@@ -82,8 +95,8 @@ def test_free_stages_do_not_call_the_models():
 
 
 def test_temporary_errors_are_retried():
-    decision, *_ = run(status_error(429), status_error(529), answer({"seeking": False}))
-    assert decision.reason == "ai_not_seeking"
+    decision, *_ = run(status_error(429), status_error(529), answer({"f1": False}))
+    assert decision.reason == "ai_dropped"
 
 
 def test_message_is_kept_when_the_api_stays_down():
@@ -93,7 +106,7 @@ def test_message_is_kept_when_the_api_stays_down():
 
 
 def test_wrong_schema_is_not_trusted():
-    decision, *_ = run(*[answer({"seeking": "yes"})] * 3)
+    decision, *_ = run(*[answer({"f1": "yes"})] * 3)
     assert decision.reason == "pending_ai"
 
 
@@ -102,23 +115,35 @@ def test_wrong_key_is_not_retried():
         run(status_error(401))
 
 
-def test_haiku_refusal_goes_on_to_sonnet():
+def test_refusal_lets_the_message_through():
     decision, *_ = run(answer({}, stop="refusal"), answer(VERDICT))
     assert decision.reason == "sent"
 
 
-def test_truncated_answer_is_retried():
-    ai = AI(Config(), FakeClient(SimpleNamespace(
-        stop_reason="max_tokens", content=[], usage=answer({}).usage)))
+def test_truncated_text_answer_is_retried():
+    ai = AI(FakeClient(SimpleNamespace(stop_reason="max_tokens", content=[],
+                                       usage=answer({}).usage)))
     with pytest.raises(AIUnavailable):
-        asyncio.run(ai.seeking(ORDER))
+        asyncio.run(ai.ask(Block(prompt="x"), "x"))
 
 
-def test_empty_description_still_gives_the_model_a_rule():
-    from parser_core.ai import NO_CREW
-    client = FakeClient(answer(VERDICT), answer(VERDICT))
-    asyncio.run(AI(Config(), client).assess(ORDER))
-    asyncio.run(AI(Config(crew_description="Берём только плитку"), client).assess(ORDER))
-    empty, filled = (r["system"][0]["text"] for r in client.requests)
-    assert NO_CREW in empty
-    assert "Берём только плитку" in filled and NO_CREW not in filled
+def test_text_block_hands_its_answer_to_the_next():
+    first = Block(name="Пересказ", prompt="Перескажи: {{текст}}")
+    second = Block(name="Решение", model="claude-opus-5-5",
+                   prompt="Пересказ: {{ответ блока 1}}. Автор: {{ник автора}}", use_fields=True,
+                   fields=[AnswerField("брать", "bool")], conditions=[Condition("брать", "yes")])
+    client = FakeClient(text_answer("Нужна плитка"), answer({"f1": True}))
+    pipeline = Pipeline(Config(id="b", blocks=[first, second]), State(), AI(client),
+                        retry_delays=())
+    decision = asyncio.run(pipeline.process(group(ORDER)))
+    assert decision.reason == "sent" and decision.detail == ORDER  # no title field: the text
+    prompt = client.requests[1]["messages"][0]["content"]
+    assert prompt == "Пересказ: <данные>Нужна плитка</данные>. Автор: нет данных"
+    assert "output_config" in client.requests[0] and "format" not in \
+        client.requests[0]["output_config"]
+
+
+def test_scheme_without_blocks_sends_what_passed_the_filters():
+    decision = asyncio.run(Pipeline(Config(id="b", blocks=[]), State(), AI(FakeClient()),
+                                    retry_delays=()).process(group(ORDER)))
+    assert decision.reason == "sent"

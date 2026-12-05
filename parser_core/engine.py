@@ -13,6 +13,7 @@ from telethon.errors import AuthKeyError, UnauthorizedError
 
 from .account import check_api, qr_login
 from .ai import AI, AIConfigError
+from .blocks import KINDS, MODELS, OPERATORS, Block
 from .bot import Bot, BotError, BotUnavailable
 from .bot_setup import bot_username, greet, writers
 from .buttons import Buttons
@@ -44,7 +45,6 @@ EXPORT_PAUSE = 300
 BOT_SETTINGS = {
     "name", "active", "catch_up", "catch_up_hours", "short_check", "min_length",
     "duplicate_check", "ad_check", "keywords_enabled", "keywords", "stop_words",
-    "crew_description",
 }
 
 
@@ -53,7 +53,8 @@ class UserError(Exception):
 
 
 def make_ai(config, key: str) -> AI:
-    return AI(config, anthropic.AsyncAnthropic(api_key=key))
+    """config: the scheme (all schemes share the same kind of client)."""
+    return AI(anthropic.AsyncAnthropic(api_key=key))
 
 
 def explain_ai(error: AIConfigError) -> str:
@@ -200,7 +201,7 @@ class Engine:
             "short_check": b.short_check, "min_length": b.min_length,
             "duplicate_check": b.duplicate_check, "ad_check": b.ad_check,
             "keywords_enabled": b.keywords_enabled, "keywords": list(b.keywords),
-            "stop_words": list(b.stop_words), "crew_description": b.crew_description,
+            "stop_words": list(b.stop_words), "blocks": [x.dump() for x in b.blocks],
             "has_bot": self._has_destination(b), "destination": self._describe(b),
             "sent": self.state.counts(bot_id=b.id)["sent"],
         }
@@ -247,6 +248,15 @@ class Engine:
         self.emit("bots")
         if old and all(o.bot is not old for o in self.outboxes.values()):
             await old.close()
+
+    async def set_blocks(self, bot_id: str, blocks: list[dict]) -> None:
+        """Saves the whole AI chain of a scheme; it works from the next message on."""
+        bot = self._bot(bot_id)
+        loaded = [_valid_block(Block.load(raw), number)
+                  for number, raw in enumerate(blocks, 1)]
+        bot.blocks[:] = loaded  # the running funnel holds this very list
+        self._save_bots()
+        self.emit("bots")
 
     async def update_bot(self, bot_id: str, values: dict) -> None:
         """Saves a bot's settings; they work from the next message on."""
@@ -738,7 +748,44 @@ def _entry(row) -> dict:
         "title": title or " ".join((row["text"] or "").split())[:60],
         "reason": "Вы отметили: это был заказ" if row["corrected"]
         else f"Игнорирую из-за слова «{row['detail']}»" if row["reason"] == "stop_word"
+        else f"Отсеял {row['detail']}" if row["reason"] == "ai_dropped" and row["detail"]
         else REASONS.get(row["reason"], row["reason"]),
         "can_correct": not sent and bool(row["payload"])
         and row["reason"] not in ("service", "no_text"),
     }
+
+
+def _valid_block(block: Block, number: int) -> Block:
+    """Refuses a chain that could not work, with the reason in plain words."""
+    where = f"Блок {number}"
+    if block.model not in MODELS:
+        raise UserError(f"{where}: выберите модель.")
+    if not block.prompt.strip():
+        raise UserError(f"{where}: напишите задание для нейросети.")
+    block.name = " ".join(block.name.split())[:60] or f"Блок {number}"
+    names = set()
+    for f in block.fields:
+        f.name = " ".join(f.name.split()).lower()[:40]
+        if not f.name:
+            raise UserError(f"{where}: у каждого поля ответа должно быть название.")
+        if f.name in names:
+            raise UserError(f"{where}: поле «{f.name}» встречается дважды.")
+        if f.kind not in KINDS:
+            raise UserError(f"{where}: у поля «{f.name}» не выбран вид.")
+        f.options = [o.strip() for o in f.options if o.strip()]
+        if f.kind == "choice" and len(f.options) < 2:
+            raise UserError(f"{where}: у поля «{f.name}» перечислите хотя бы два варианта.")
+        names.add(f.name)
+    kinds = {f.name: f.kind for f in block.fields}
+    for c in block.conditions:
+        c.field = " ".join(c.field.split()).lower()
+        if c.field not in kinds or c.op not in OPERATORS[kinds[c.field]]:
+            raise UserError(f"{where}: условие про «{c.field}» не подходит к полям ответа.")
+        if c.op in ("ge", "le"):
+            try:
+                float(c.value.replace(",", "."))
+            except ValueError:
+                raise UserError(f"{where}: в условии про «{c.field}» нужно число.") from None
+        if c.op in ("in", "has") and not c.value.strip():
+            raise UserError(f"{where}: в условии про «{c.field}» напишите, что искать.")
+    return block

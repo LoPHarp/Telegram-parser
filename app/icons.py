@@ -29,8 +29,12 @@ _SHAPES = {
     "search": '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>',
     "back": '<path d="M19 12H5M11 6l-6 6 6 6"/>',
     "next": '<path d="m9 5 7 7-7 7"/>',
+    "down": '<path d="m6 9 6 6 6-6"/>',
     "check": '<path d="m4.500 12.500 5 5 10-11"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "blocks": '<rect x="6" y="2.500" width="12" height="5" rx="1.500"/>'
+              '<rect x="6" y="16.500" width="12" height="5" rx="1.500"/><path d="M12 7.500v9"/>'
+              '<path d="m9.500 13.500 2.500 3 2.500-3"/>',
     "filter": '<path d="M4 5h16l-6.200 7.500V19l-3.600-1.800v-4.700Z"/>',
     "bot": '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 4.500V8"/>'
            '<circle cx="12" cy="4" r=".8"/><circle cx="9.300" cy="13.200" r="1.100"/>'

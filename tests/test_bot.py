@@ -161,13 +161,10 @@ def test_marks_reach_the_sonnet_prompt():
     from parser_core.config import BotConfig as Config
 
     class Recorder:
-        examples = None
+        prompts = []
 
-        async def seeking(self, text):
-            return True
-
-        async def assess(self, text, examples=()):
-            self.examples = examples
+        async def ask(self, block, prompt):
+            self.prompts.append(prompt)
             raise AssertionError("stop here")
 
     state, ai = State(), Recorder()
@@ -175,10 +172,13 @@ def test_marks_reach_the_sonnet_prompt():
     state.mark(card, "ad")
     other = state.add_card(Group([msg("Чужая отметка")]), "[]", "other")
     state.mark(other, "no")
+    second = Config(id="mine").blocks[1]  # the default chain shows the marks to block 2
     with pytest.raises(AssertionError):
-        asyncio.run(Pipeline(Config(id="mine"), state, ai).process(
+        asyncio.run(Pipeline(Config(id="mine", blocks=[second]), state, ai).process(
             group("Нужен мастер положить плитку")))
-    assert ai.examples == [("Продаю окна дешево", "реклама")]  # only this bot's marks
+    [prompt] = ai.prompts
+    assert "- реклама: <данные>Продаю окна дешево</данные>" in prompt
+    assert "Чужая отметка" not in prompt  # only this scheme's marks
 
 
 def test_a_refused_card_does_not_stop_the_listener():

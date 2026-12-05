@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLineEdit,
-    QPlainTextEdit,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..chat_list import ChatList
 from ..setup_steps import BotStep
 from ..widgets import NavButton, Page, ToggleRow, button, label, restyle, row
+from .blocks import BlocksPage
 from .filters import FiltersPage
 from .journal import JournalPage
 
@@ -64,6 +64,7 @@ class BotSettingsPage(Page):
         self.shared = QComboBox()
         self.shared.setAccessibleName("Бот из другой схемы")
         self.shared.setCursor(Qt.PointingHandCursor)
+        self.shared.setMinimumWidth(280)
         self.shared.activated.connect(self._use_shared)
         self.box.addLayout(row(self.connect, self.shared, self.other_chat, None))
         self.shared_note = label("", "error", wrap=True)
@@ -86,16 +87,6 @@ class BotSettingsPage(Page):
         self.box.addLayout(row(label("За сколько последних часов", "text"), self.hours, None))
         self.box.addWidget(label("Заказы старше обычно уже кто-то забрал.", "muted"))
 
-        self.box.addSpacing(8)
-        self.box.addWidget(label("Какие заказы нужны", "section"))
-        self.box.addWidget(label("Простыми словами: за какую работу вы берётесь и за какую нет. "
-                                 "Нейросеть сверяет заказы с этим текстом.", "muted", wrap=True))
-        self.crew = QPlainTextEdit()
-        self.crew.setMinimumHeight(170)
-        self.crew_note = label("", "good")
-        self.box.addWidget(self.crew)
-        self.box.addLayout(row(button("Сохранить", "", self._save_crew), self.crew_note, None))
-
         self.box.addSpacing(18)
         self.delete = button("Удалить схему", "danger", self._ask_delete)
         self.sure = label("Схема, её чаты и настройки пропадут. Журнал останется в файлах. "
@@ -111,7 +102,6 @@ class BotSettingsPage(Page):
     def on_show(self) -> None:
         self._keep()
         self.name_note.clear()
-        self.crew_note.clear()
         self.refresh()
 
     def on_hide(self) -> None:
@@ -141,8 +131,6 @@ class BotSettingsPage(Page):
             with QSignalBlocker(self.hours):
                 self.hours.setValue(data["catch_up_hours"])
         self.hours.setEnabled(data["catch_up"])
-        if not self.crew.hasFocus():
-            self.crew.setPlainText(data["crew_description"])
 
     def _save(self, **values) -> None:
         self.core.ask(self, "update_bot", self.bot_id, values, done=lambda _: self.refresh())
@@ -158,12 +146,6 @@ class BotSettingsPage(Page):
                       done=lambda _: (self.name_note.setText("Сохранено"), self.renamed.emit(name)),
                       failed=lambda text: (restyle(self.name_note, "error"),
                                            self.name_note.setText(text)))
-
-    def _save_crew(self) -> None:
-        self.core.ask(self, "update_bot", self.bot_id,
-                      {"crew_description": self.crew.toPlainText().strip()},
-                      done=lambda _: self.crew_note.setText("Сохранено"),
-                      failed=self.crew_note.setText)
 
     # --- the Telegram bot ---
 
@@ -231,9 +213,11 @@ class BotPage(QWidget):
         self.setAttribute(Qt.WA_StyledBackground)
         self.chats = ChatsPage(core)
         self.filters = FiltersPage(core)
+        self.blocks = BlocksPage(core)
         self.journal = JournalPage(core)
         self.settings = BotSettingsPage(core)
         self.sections = [("Каналы", "chats", self.chats), ("Фильтры", "filter", self.filters),
+                         ("Нейросети", "blocks", self.blocks),
                          ("Журнал", "journal", self.journal),
                          ("Настройки", "settings", self.settings)]
         for _, _, page in self.sections:  # the bot's name is the big title here
@@ -287,8 +271,9 @@ class BotPage(QWidget):
         page.on_show()
 
     def leave(self) -> None:
-        if self.stack.currentWidget() is self.settings:
-            self.settings.on_hide()
+        page = self.stack.currentWidget()
+        if hasattr(page, "on_hide"):
+            page.on_hide()
 
     def on_event(self, kind: str, data) -> None:
         self.stack.currentWidget().on_event(kind, data)

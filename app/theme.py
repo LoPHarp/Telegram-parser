@@ -31,6 +31,14 @@ QLabel[kind="number"] {{ font-size: 56px; }}
 QLabel[kind="count"] {{ font-size: 24px; color: {TEXT}; }}
 QLabel[kind="botname"] {{ font-size: 23px; font-weight: 600; }}
 QLabel[kind="status-line"] {{ font-size: 16px; color: {MUTED}; }}
+QLabel[kind="step"] {{ font-size: 15px; color: {BRONZE}; font-weight: 600; }}
+QLabel[kind="arrow"] {{ font-size: 22px; color: {FAINT}; }}
+QPlainTextEdit[kind="preview"] {{ background: {BG}; border: 1px solid {LINE}; font-size: 15px;
+    color: {MUTED}; }}
+QPushButton[kind="mark"] {{ font-size: 14px; padding: 5px 10px; border-radius: 12px;
+    background: {RAISED}; color: {TEXT}; }}
+QPushButton[kind="mark"]:hover {{ background: #3a3020; color: {BRONZE_HOVER}; }}
+QPushButton[kind="mark"]:focus {{ border: none; padding: 5px 10px; }}
 QLabel[kind="caption"] {{ font-size: 22px; }}
 QLabel[kind="order"] {{ font-size: 21px; font-weight: 600; }}
 QLabel[kind="strong"] {{ font-size: 18px; font-weight: 600; }}
@@ -92,7 +100,7 @@ QLineEdit[kind="search"] {{ background: {CARD}; border: 1px solid {CARD}; }}
 QLineEdit[kind="search"]:focus {{ border: 1px solid {BRONZE}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; }}
 QComboBox {{ background: {RAISED}; border: none; border-radius: 10px; padding: 11px 16px;
-             font-size: 18px; min-width: 260px; }}
+             font-size: 18px; }}
 QComboBox:hover {{ background: #303034; }}
 QComboBox:focus {{ border: 2px solid {BRONZE}; padding: 9px 14px; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
@@ -124,4 +132,21 @@ def apply(app) -> None:
                         (QPalette.Highlight, BRONZE)):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE + _arrow_style())
+
+
+def _arrow_style() -> str:
+    """Dropdowns lose their arrow under a style sheet: draw our own."""
+    import tempfile
+    from pathlib import Path
+
+    from . import icons
+
+    path = Path(tempfile.gettempdir()) / "telegram_parser_down.png"
+    try:
+        if not path.exists():
+            icons.pixmap("down", 16, MUTED).save(str(path))
+    except OSError:
+        return ""
+    return (f"QComboBox::down-arrow {{ image: url({path.as_posix()}); width: 16px; "
+            "height: 16px; }\n")

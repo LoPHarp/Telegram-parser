@@ -1,9 +1,10 @@
-"""The whole funnel: free filters, then Haiku, then Sonnet."""
+"""The whole funnel: free filters, then the scheme's AI blocks one by one."""
 import asyncio
 import json
 from dataclasses import asdict, dataclass
 
-from .ai import AI, AIUnavailable, Verdict
+from .ai import AI, AIUnavailable
+from .blocks import Answer, Block, answer_values, message_values, passes, render, title_of
 from .config import BotConfig
 from .filters import Filters
 from .models import Group
@@ -22,6 +23,7 @@ REASONS = {
     "no_keywords": "Нет слов про ремонт и стройку",
     "ai_not_seeking": "Человек не ищет исполнителя",
     "ai_not_match": "Не подходит бригаде",
+    "ai_dropped": "Отсеяла нейросеть",
     "pending_ai": "Ждёт проверки",
     "ai_late": "Не удалось проверить вовремя",
     "sent": "Заказ, прислан вам",
@@ -29,10 +31,21 @@ REASONS = {
 
 
 @dataclass
+class Step:
+    """One block's answer, kept in the journal."""
+
+    block: str
+    model: str
+    answer: str
+    fields: dict | None = None
+    refused: bool = False
+
+
+@dataclass
 class Decision:
     reason: str  # a funnel reason code, or "pending_ai"
-    detail: str = ""
-    verdict: Verdict | None = None
+    detail: str = ""  # for "sent": the card's title
+    steps: list[Step] | None = None
     journal_id: int | None = None
 
 
@@ -55,14 +68,14 @@ class Pipeline:
         elif self.ai is None:
             decision = Decision("pending_ai", "ИИ не запускался")
         else:
-            decision = await self._ask_ai(group.text)
+            decision = await self._ask_ai(group)
         decision.journal_id = self.state.log(group, decision.reason, decision.detail,
                                              _verdict(decision), self.config.id)
         return decision
 
     async def recheck(self, group: Group, journal_id: int | None) -> Decision:
         """Repeats only the AI stages: the free filters already passed."""
-        decision = await self._ask_ai(group.text)
+        decision = await self._ask_ai(group)
         if decision.reason != "pending_ai":
             if journal_id is None:
                 journal_id = self.state.log(group, decision.reason, decision.detail,
@@ -73,18 +86,23 @@ class Pipeline:
         decision.journal_id = journal_id
         return decision
 
-    async def _ask_ai(self, text: str) -> Decision:
-        try:
-            if not await self._retry(self.ai.seeking, text):
-                return Decision("ai_not_seeking")
-            verdict = await self._retry(self.ai.assess, text, self.state.examples(self.config.id))
-        except AIUnavailable as e:
-            return Decision("pending_ai", str(e))
-        if verdict.refused:
-            return Decision("ai_not_match", "модель отказалась отвечать", verdict)
-        if not verdict.match or verdict.confidence < self.config.sonnet_min_confidence:
-            return Decision("ai_not_match", f"уверенность {verdict.confidence:.2f}", verdict)
-        return Decision("sent", verdict.title, verdict)
+    async def _ask_ai(self, group: Group) -> Decision:
+        """Runs the blocks in order; a block whose conditions fail stops the message."""
+        values = message_values(group, self.state.examples(self.config.id))
+        answers: list[tuple[Block, Answer]] = []
+        steps: list[Step] = []
+        for number, block in enumerate(self.config.blocks, 1):
+            try:
+                answer = await self._retry(self.ai.ask, block, render(block.prompt, values))
+            except AIUnavailable as e:
+                return Decision("pending_ai", str(e))
+            answers.append((block, answer))
+            steps.append(Step(block.name, block.model, answer.text, answer.data, answer.refused))
+            values |= answer_values(number, block, answer)
+            ok, why = passes(block, answer)
+            if not ok:
+                return Decision("ai_dropped", f"блок {number} «{block.name}»: {why}", steps)
+        return Decision("sent", title_of(answers, group.text), steps)
 
     async def _retry(self, call, *args):
         for delay in self.retry_delays:
@@ -96,6 +114,6 @@ class Pipeline:
 
 
 def _verdict(decision: Decision) -> str | None:
-    if decision.verdict is None:
+    if decision.steps is None:
         return None
-    return json.dumps(asdict(decision.verdict), ensure_ascii=False)
+    return json.dumps([asdict(step) for step in decision.steps], ensure_ascii=False)

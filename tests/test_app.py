@@ -66,7 +66,7 @@ def test_scheme_is_switched_on_its_card(make):
 
 def test_scheme_takes_the_telegram_bot_of_another(make):
     window, engine = make()
-    window.open_bot("d", 3)
+    window.open_bot("d", 4)
     wait(250)
     settings = window.bot.settings
     assert not settings.shared.isHidden() and settings.shared.count() == 2
@@ -154,7 +154,7 @@ def test_failed_switch_goes_back(make):
 
 def test_journal_filters_and_fixes(make):
     window, engine = make()
-    window.open_bot("a", 2)
+    window.open_bot("a", 3)
     wait(200)
     journal = window.bot.journal
     assert journal.list.indexOf(journal.more) == 6
@@ -192,25 +192,22 @@ def test_filters_and_words_are_edited(make):
 
 def test_bot_settings_are_saved(make):
     window, engine = make()
-    window.open_bot("a", 3)
+    window.open_bot("a", 4)
     wait(150)
     settings = window.bot.settings
     settings.name.setText("Главный")
     settings._rename()
-    settings.crew.setPlainText("Берём всё")
-    settings._save_crew()
     settings.hours.setValue(48)
     settings.active.toggle.click()
     wait(900)
     bot = engine.bots[0]
-    assert (bot["name"], bot["crew_description"], bot["catch_up_hours"], bot["active"]) == \
-        ("Главный", "Берём всё", 48, False)
+    assert (bot["name"], bot["catch_up_hours"], bot["active"]) == ("Главный", 48, False)
     assert window.bot.title.text() == "Главный"
 
 
 def test_bot_is_deleted_after_asking(make):
     window, engine = make()
-    window.open_bot("c", 3)
+    window.open_bot("c", 4)
     wait(150)
     settings = window.bot.settings
     settings.delete.click()
@@ -219,6 +216,99 @@ def test_bot_is_deleted_after_asking(make):
     wait(250)
     assert [b["id"] for b in engine.bots] == ["a", "b", "d"]
     assert window.stack.currentWidget() is window.home
+
+
+def test_chain_of_blocks_is_shown_and_reordered(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    assert [b["name"] for b in page.blocks] == ["Ищет исполнителя?", "Подходит ли заказ"]
+    page._move(0, 1)
+    wait(200)
+    assert [b["name"] for b in engine.bots[0]["blocks"]] == ["Подходит ли заказ",
+                                                            "Ищет исполнителя?"]
+    page._remove(0)
+    wait(200)
+    assert len(engine.bots[0]["blocks"]) == 1 and not page.undo_line.isHidden()
+    page._undo()
+    wait(200)
+    assert engine.bots[0]["blocks"][0]["name"] == "Подходит ли заказ"
+
+
+def test_block_is_edited_with_a_preview(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(1)
+    editor = page.editor
+    assert page.stack.currentWidget() is editor and editor.warning.isHidden()
+    wait(250)
+    assert "<данные>Добрый день! Нужно положить плитку" in editor.preview.toPlainText()
+    assert "размер: крупный / мелкий" in editor.answer.toPlainText()
+    marks = [editor.marks.itemAt(i).widget().text() for i in range(editor.marks.count())]
+    assert "блок 1: ищет исполнителя" in marks and "ответ блока 2" not in marks
+    editor.prompt.setPlainText("Ник: ")
+    editor.prompt.moveCursor(editor.prompt.textCursor().MoveOperation.End)
+    editor._insert("ник автора")
+    wait(250)
+    assert editor.prompt.toPlainText() == "Ник: {{ник автора}}"
+    assert editor.preview.toPlainText() == "Ник: <данные>@anna_k</данные>"
+    editor.model.setCurrentIndex(editor.model.findData("claude-opus-5-5"))
+    editor.save()
+    wait(200)
+    saved = engine.bots[0]["blocks"][1]
+    assert saved["model"] == "claude-opus-5-5" and saved["prompt"] == "Ник: {{ник автора}}"
+    assert "Сохранено" in editor.note.text()
+
+
+def test_new_block_and_its_fields_and_conditions(make):
+    window, engine = make()
+    window.open_bot("b", 2)
+    wait(200)
+    page = window.bot.blocks
+    page._add()
+    wait(300)
+    editor = page.editor
+    assert editor.index == 2 and editor.name.text() == "Блок 3"
+    assert editor.warning.isHidden()  # the last block may let everything through
+    editor.use_fields.toggle.click()
+    assert [f.value()["name"] for f in editor.fields] == ["подходит"]
+    assert editor.conditions[0].value_dict() == {"field": "подходит", "op": "yes", "value": ""}
+    editor._add_field({"name": "сумма", "kind": "number", "hint": "в евро"})
+    editor._add_condition({"field": "сумма", "op": "ge", "value": "500"})
+    assert not editor.conditions[1].value.isHidden()
+    editor._leave()  # going back saves
+    wait(250)
+    block = engine.bots[1]["blocks"][2]
+    assert block["use_fields"] and [f["name"] for f in block["fields"]] == ["подходит", "сумма"]
+    assert block["conditions"][1] == {"field": "сумма", "op": "ge", "value": "500"}
+    assert page.stack.currentIndex() == 0
+
+
+def test_unfinished_block_is_not_saved(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(0)
+    page.editor.prompt.setPlainText("  ")
+    page.editor._leave()
+    wait(200)
+    assert "напишите задание" in page.editor.note.text()
+    assert page.stack.currentWidget() is page.editor  # stays, nothing is lost
+
+
+def test_warning_for_a_block_that_filters_nothing(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(0)
+    editor = page.editor
+    editor.use_fields.toggle.click()  # off: the first block stops filtering
+    assert not editor.warning.isHidden()
 
 
 def test_gear_opens_general_settings(make):
@@ -292,7 +382,7 @@ def test_secrets_do_not_stay_on_the_screen(make):
 
 def test_bot_token_does_not_stay_on_the_screen(make):
     window, _ = make()
-    window.open_bot("d", 3)
+    window.open_bot("d", 4)
     window.bot.settings.start_connecting()
     window.bot.settings.step.token.setText("123:secret")
     window.open_home()

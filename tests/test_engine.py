@@ -394,10 +394,45 @@ def test_journal_files_are_written(world, tmp_path):
         folder = await engine.export_now()
         assert folder == str(tmp_path / "journal")
         [line] = (tmp_path / "journal/orders.jsonl").read_text(encoding="utf-8").splitlines()
-        assert json.loads(line)["ai"]["title"] == "Плитка"
+        steps = json.loads(line)["ai"]
+        assert [step["block"] for step in steps] == ["Ищет исполнителя?", "Подходит ли заказ"]
+        assert steps[1]["fields"]["заголовок"] == "Плитка"
         assert json.loads(line)["scheme"] == "Заказы"
         world.source.push(now_order(102, "Нужна няня на вечер сегодня", author="other"))
         await world.until(lambda: engine.state.counts(0)["read"] == 2)
 
     world.run(scenario)  # leaving the program brings the files up to date
     assert len((tmp_path / "journal/all.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_chain_is_saved_and_checked(world):
+    async def scenario(engine):
+        await world.status("working")
+        blocks = (await engine.bot(world.bot_id))["blocks"]
+        assert [b["model"] for b in blocks] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+        blocks[1]["model"] = "claude-opus-5-5"
+        blocks[1]["fields"][0]["name"] = "  Заказ  "
+        await engine.set_blocks(world.bot_id, blocks)
+        saved = json.loads(world.config_path.read_text(encoding="utf-8"))["bots"][0]["blocks"]
+        assert saved[1]["model"] == "claude-opus-5-5" and saved[1]["fields"][0]["name"] == "заказ"
+        assert engine.live.bots[world.bot_id].config.blocks[1].model == "claude-opus-5-5"
+        broken = [dict(blocks[0], prompt="  ")]
+        with pytest.raises(UserError, match="Блок 1: напишите задание"):
+            await engine.set_blocks(world.bot_id, broken)
+        broken = [dict(blocks[1], conditions=[{"field": "нет такого", "op": "yes",
+                                               "value": ""}])]
+        with pytest.raises(UserError, match="условие"):
+            await engine.set_blocks(world.bot_id, broken)
+        assert len(engine.config.bots[0].blocks) == 2  # a refused chain changes nothing
+
+    world.run(scenario)
+
+
+def test_old_description_goes_into_the_second_block(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"bots": [{"id": "x", "name": "А",
+                                          "crew_description": "Только плитка",
+                                          "sonnet_min_confidence": 0.7}]}))
+    [bot] = load_config(path).bots
+    assert "Только плитка" in bot.blocks[1].prompt
+    assert bot.blocks[1].conditions[1].value == "0.7"

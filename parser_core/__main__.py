@@ -29,7 +29,7 @@ def make_ai(config: Config) -> AI:
     key = get_api_key()
     if not key:
         sys.exit("Нет ключа Anthropic. Выполните: python -m parser_core set-key")
-    return AI(config.first_bot, anthropic.AsyncAnthropic(api_key=key))
+    return AI(anthropic.AsyncAnthropic(api_key=key))
 
 
 def exports(args) -> list[Path]:
@@ -51,7 +51,7 @@ async def cmd_run(args, config: Config) -> None:
         if ai and asked >= args.limit:
             pipeline.ai = None  # the rest stays pending_ai, no more spending
         decision = await pipeline.process(group)
-        asked += decision.reason in ("ai_not_seeking", "ai_not_match", "sent")
+        asked += decision.reason in ("ai_dropped", "sent")
         counts[decision.reason] += 1
         messages += len(group.messages)
         chats.add(group.first.chat_id)

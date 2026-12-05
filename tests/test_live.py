@@ -11,7 +11,8 @@ from telethon.tl import types
 from helpers import msg
 from parser_core import telegram
 from parser_core.account import qr_text
-from parser_core.ai import AIConfigError, AIUnavailable, Verdict
+from parser_core.ai import AIConfigError, AIUnavailable
+from parser_core.blocks import Answer
 from parser_core.config import BotConfig, Config, update_config
 from parser_core.live import BotRun, Live
 from parser_core.pipeline import Pipeline
@@ -61,17 +62,20 @@ class FakeSource:
 
 
 class FakeAI:
+    """Answers every block so that the message goes on; the title is «Плитка»."""
+
     def __init__(self, *failures):
         self.failures, self.texts = list(failures), []
 
-    async def seeking(self, text):
+    async def ask(self, block, prompt):
         if self.failures:
             raise self.failures.pop(0)
-        self.texts.append(text)
-        return True
-
-    async def assess(self, text, examples=()):
-        return Verdict(match=True, confidence=0.9, title="Плитка")
+        self.texts.append(prompt)
+        sample = {"bool": True, "number": 0.9, "text": "x", "other": "x"}
+        data = {f.name: ("Плитка" if f.name == "заголовок" else
+                         f.options[0] if f.kind == "choice" else sample[f.kind])
+                for f in block.fields}
+        return Answer(text="ок", data=data if block.use_fields else None)
 
 
 class FakeOutbox:

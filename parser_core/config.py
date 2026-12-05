@@ -5,6 +5,7 @@ import secrets
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from .blocks import Block, default_blocks
 from .lists import AD_PATTERNS, KEYWORDS
 
 KEYRING_SERVICE = "TelegramParser"
@@ -44,11 +45,8 @@ class BotConfig:
     keywords_enabled: bool = False  # off: any unforeseen word would lose an order
     keywords: list[str] = field(default_factory=lambda: list(KEYWORDS))
     stop_words: list[str] = field(default_factory=list)  # a message with one is ignored
-    # AI chain (stage 2 makes it configurable)
-    crew_description: str = ""  # written by the user in the app, never shipped
-    haiku_model: str = "claude-haiku-5-5"
-    sonnet_model: str = "claude-sonnet-5-5"
-    sonnet_min_confidence: float = 0.5
+    # the AI chain: each block may stop the message
+    blocks: list[Block] = field(default_factory=default_blocks)
     max_photos: int = 5
 
     @property
@@ -57,7 +55,24 @@ class BotConfig:
         return f"{KEYRING_BOT_TOKEN}:{self.id}"
 
 
-_BOT_FIELDS = {f.name for f in fields(BotConfig)} - {"id", "name", "active"}
+# settings of the versions before the blocks: they become the default chain
+_OLD_AI = ("crew_description", "haiku_model", "sonnet_model", "sonnet_min_confidence")
+_BOT_FIELDS = ({f.name for f in fields(BotConfig)} - {"id", "name", "active"}) | set(_OLD_AI)
+
+
+def _load_bot(raw: dict) -> BotConfig:
+    raw = dict(raw)
+    old = {name: raw.pop(name) for name in _OLD_AI if name in raw}
+    if "blocks" in raw:
+        raw["blocks"] = [Block.load(b) for b in raw["blocks"]]
+    else:
+        raw["blocks"] = default_blocks(
+            old.get("crew_description", ""), old.get("haiku_model", "claude-haiku-5-5"),
+            old.get("sonnet_model", "claude-sonnet-5-5"), old.get("sonnet_min_confidence", 0.5))
+    extra = set(raw) - {f.name for f in fields(BotConfig)}
+    if extra:
+        raise ValueError(f"Unknown bot settings: {', '.join(sorted(extra))}")
+    return BotConfig(**raw)
 
 
 @dataclass
@@ -91,18 +106,13 @@ def load_config(path: Path | str = "config.json") -> Config:
     migrated = False
     if "bots" not in data:  # the one-bot version kept the bot's settings at the top
         old = {name: data.pop(name) for name in list(data) if name in _BOT_FIELDS}
-        data["bots"] = [asdict(BotConfig(name="Заказы", **old))] if old else []
+        data["bots"] = [{"name": "Заказы", **old}] if old else []
         migrated = bool(old)
     known = {f.name for f in fields(Config)}
     unknown = set(data) - known
     if unknown:
         raise ValueError(f"Unknown settings in {path}: {', '.join(sorted(unknown))}")
-    bots = []
-    for raw in data.pop("bots"):
-        extra = set(raw) - {f.name for f in fields(BotConfig)}
-        if extra:
-            raise ValueError(f"Unknown bot settings in {path}: {', '.join(sorted(extra))}")
-        bots.append(BotConfig(**raw))
+    bots = [_load_bot(raw) for raw in data.pop("bots")]
     return Config(**data, bots=bots, migrated=migrated)
 
 

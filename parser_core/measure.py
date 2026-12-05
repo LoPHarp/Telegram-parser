@@ -3,9 +3,10 @@ import asyncio
 import csv
 from pathlib import Path
 
-from .ai import AI, AIUnavailable
+from .ai import AI
 from .config import BotConfig as Config
 from .filters import Filters
+from .models import Group, Message
 from .state import State
 
 YES = {"заказ", "да", "1", "+"}
@@ -73,31 +74,34 @@ def measure_free(rows: list, config: Config) -> list[str]:
 
 
 async def measure_ai(rows: list, config: Config, ai: AI) -> list[str]:
-    """Each model sees every row, so each stage is measured on its own."""
+    """Runs the scheme's whole chain on every row: what each block lets through."""
+    from .pipeline import Pipeline  # it imports this module's neighbours
+
     filters = Filters(config, State())
     free = {r[0] for r in rows if free_verdict(filters, r[1]) is None}
     limit = asyncio.Semaphore(4)
-    seeking, matched, failed = set(), set(), []
+    reached = [set() for _ in config.blocks]  # rows each block let through
+    failed = []
 
     async def one(row):
         ident, text, _ = row
         async with limit:
-            try:
-                if await ai.seeking(text):
-                    seeking.add(ident)
-                verdict = await ai.assess(text)
-                if verdict.match and verdict.confidence >= config.sonnet_min_confidence:
-                    matched.add(ident)
-            except AIUnavailable as e:
-                failed.append(f"{ident} ({e})")
+            pipeline = Pipeline(config, State(), ai, retry_delays=(2, 8))
+            group = Group([Message(chat_id=0, chat_title="", msg_id=0, date=0, author_id=None,
+                                   author_name="", text=text)])
+            decision = await pipeline._ask_ai(group)
+            if decision.reason == "pending_ai":
+                failed.append(f"{ident} ({decision.detail})")
+                return
+            for number in range(len(decision.steps or [])):
+                if decision.reason == "sent" or number < len(decision.steps) - 1:
+                    reached[number].add(ident)
 
     await asyncio.gather(*(one(r) for r in rows))
     done = [r for r in rows if not any(f.startswith(r[0] + " ") for f in failed)]
-    lines = [
-        report("Haiku отдельно", done, seeking),
-        report("Sonnet отдельно", done, matched),
-        report("вся воронка", done, free & seeking & matched),
-    ]
+    lines = [report(f"блок {n} «{b.name}»", done, reached[n - 1])
+             for n, b in enumerate(config.blocks, 1)]
+    lines.append(report("вся воронка", done, free & (reached[-1] if reached else free)))
     if failed:
         lines.append("не получилось проверить: " + ", ".join(failed))
     lines.append(f"потрачено примерно ${ai.cost():.3f}")

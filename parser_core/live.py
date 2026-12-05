@@ -203,7 +203,7 @@ class Live:
             if decision.reason == "sent":
                 if photos is None:
                     photos = await self._photos(run, group)
-                await self._deliver(run, group, decision.verdict.title, missed, photos)
+                await self._deliver(run, group, decision.detail, missed, photos)
             self.state.commit()
         self._finish(keys)
 
@@ -255,7 +255,7 @@ class Live:
                 self._report(run, group, decision)
                 if decision.reason == "sent":
                     photos = await self._photos(run, group)
-                    await self._deliver(run, group, decision.verdict.title, missed, photos)
+                    await self._deliver(run, group, decision.detail, missed, photos)
         self.state.commit()
 
     async def _photos(self, run: BotRun, group: Group) -> list:
@@ -279,7 +279,7 @@ class Live:
             self.say(f"Бот не смог отправить карточку: {e}")
 
     def _report(self, run: BotRun, group: Group, decision: Decision) -> None:
-        if decision.reason in ("sent", "ai_not_seeking", "ai_not_match"):
+        if decision.reason in ("sent", "ai_dropped"):
             self.on_event("ok", "ai")
         self.on_event("decision", (run.config.id, decision.reason))
         text = " ".join(group.text.split())[:50]
