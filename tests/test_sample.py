@@ -3,7 +3,7 @@ import csv
 import pytest
 
 from parser_core.__main__ import main
-from parser_core.config import Config
+from parser_core.config import BotConfig as Config
 from parser_core.measure import measure_free, read_labels
 from test_reading import raw, write_export
 

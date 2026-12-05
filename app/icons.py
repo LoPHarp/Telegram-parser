@@ -30,6 +30,11 @@ _SHAPES = {
     "back": '<path d="M19 12H5M11 6l-6 6 6 6"/>',
     "next": '<path d="m9 5 7 7-7 7"/>',
     "check": '<path d="m4.500 12.500 5 5 10-11"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "filter": '<path d="M4 5h16l-6.200 7.500V19l-3.600-1.800v-4.700Z"/>',
+    "bot": '<rect x="4.500" y="8" width="15" height="11" rx="3"/><path d="M12 4.500V8"/>'
+           '<circle cx="12" cy="4" r=".8"/><circle cx="9.300" cy="13.200" r="1.100"/>'
+           '<circle cx="14.700" cy="13.200" r="1.100"/><path d="M2.500 12.500v3M21.500 12.500v3"/>',
 }
 
 

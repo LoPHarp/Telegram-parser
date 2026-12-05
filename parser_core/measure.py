@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 
 from .ai import AI, AIUnavailable
-from .config import Config
+from .config import BotConfig as Config
 from .filters import Filters
 from .state import State
 

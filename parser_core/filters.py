@@ -1,12 +1,12 @@
 """Free funnel stages, cheapest first. A stage returns a reason code to drop."""
-from .config import Config
+from .config import BotConfig
 from .models import Group
 from .state import State
 from .text import count_links, count_phones, normalize, stem_pattern, text_hash
 
 
 class Filters:
-    def __init__(self, config: Config, state: State):
+    def __init__(self, config: BotConfig, state: State):
         self.config = config
         self.state = state
         self.reload()
@@ -25,15 +25,15 @@ class Filters:
             return "service", ""
         if not text:
             return "no_text", ""
-        if len(text) < self.config.min_length:
+        if self.config.short_check and len(text) < self.config.min_length:
             return "too_short", ""
-        if self._is_duplicate(group):
+        if self.config.duplicate_check and self._is_duplicate(group):
             return "duplicate", ""
         if self.state.is_blocked(first.author_id):
             return "blacklist", ""
         if stop := self.stop_word(text):
             return "stop_word", stop
-        if ad := self.ad_reason(text):
+        if self.config.ad_check and (ad := self.ad_reason(text)):
             return "ad_pattern", ad
         if not self.has_keywords(text):
             return "no_keywords", ""
@@ -46,7 +46,9 @@ class Filters:
         author = (group.first.author_id or "") if short else ""
         ttl = self.config.duplicate_hours * 3600
         owner = f"{group.first.chat_id}/{group.first.msg_id}"
-        return self.state.is_duplicate(text_hash(text, author), group.first.date, ttl, owner)
+        # each bot remembers its own: the same post may go to two bots
+        digest = f"{self.config.id}:{text_hash(text, author)}"
+        return self.state.is_duplicate(digest, group.first.date, ttl, owner)
 
     def stop_word(self, text: str) -> str:
         found = self.stops.search(normalize(text)) if self.stops else None

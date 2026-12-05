@@ -35,9 +35,10 @@ def _batches(db_path: Path):
             last = rows[-1]["id"]
 
 
-def record(row) -> dict:
+def record(row, names: dict[str, str] | None = None) -> dict:
     result = {
         "id": row["id"],
+        "scheme": (names or {}).get(row["bot_id"], ""),
         "time": _time(row["date"]),
         "chat": row["chat_title"],
         "author": row["author_name"],
@@ -62,7 +63,8 @@ def _time(moment: int) -> str:
     return datetime.fromtimestamp(moment).astimezone().isoformat()
 
 
-def export(db_path: Path, folder: Path) -> None:
+def export(db_path: Path, folder: Path, names: dict[str, str] | None = None) -> None:
+    """names: scheme (bot) id -> its name, written into every line."""
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     drafts = {kind: folder / (name + ".new") for kind, name in FILES.items()}
     files = {kind: open(path, "w", encoding="utf-8", newline="\n")
@@ -70,7 +72,7 @@ def export(db_path: Path, folder: Path) -> None:
     try:
         for rows in _batches(db_path):
             for row in rows:
-                line = json.dumps(record(row), ensure_ascii=False) + "\n"
+                line = json.dumps(record(row, names), ensure_ascii=False) + "\n"
                 files["all"].write(line)
                 if row["reason"] == "sent" or row["corrected"]:
                     files["orders"].write(line)

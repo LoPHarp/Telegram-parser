@@ -1,12 +1,13 @@
-"""Listens to the chosen chats, catches up after a break, and feeds the funnel."""
+"""Listens to the chats of all bots, catches up after a break, and feeds each bot's funnel."""
 import asyncio
 import collections
 import json
 import time
+from dataclasses import dataclass
 
 from .ai import AIConfigError
 from .bot import BotError
-from .config import Config
+from .config import BotConfig, Config
 from .delivery import Outbox
 from .models import Group, Message
 from .pipeline import REASONS, Decision, Pipeline
@@ -25,15 +26,26 @@ class NoChats(ValueError):
     """Nothing to listen to."""
 
 
+@dataclass
+class BotRun:
+    """A working bot: its settings, its funnel and where its cards go."""
+
+    config: BotConfig
+    pipeline: Pipeline
+    outbox: Outbox
+
+    def listens(self, bare_chat_id: int) -> bool:
+        return any(_bare(c) == bare_chat_id for c in self.config.chats)
+
+
 class Live:
-    def __init__(self, config: Config, state: State, source, pipeline: Pipeline,
-                 outbox: Outbox, say=print, chat_pause: float = 1.5, clock=time.time,
+    def __init__(self, config: Config, state: State, source, bots: list[BotRun],
+                 say=print, chat_pause: float = 1.5, clock=time.time,
                  on_event=lambda kind, data=None: None):
         self.config = config
         self.state = state
         self.source = source
-        self.pipeline = pipeline
-        self.outbox = outbox
+        self.bots = {run.config.id: run for run in bots}
         self.say = say
         self.chat_pause = chat_pause
         self.clock = clock
@@ -48,8 +60,12 @@ class Live:
         self._buffer: list[Message] | None = None  # live messages during a catch-up
         self._skew = 0.0  # this computer's clock minus Telegram's
 
+    def wanted(self) -> set[int]:
+        """Every chat some bot listens to."""
+        return {chat for run in self.bots.values() for chat in run.config.chats}
+
     async def start(self) -> None:
-        wanted = set(self.config.chats)
+        wanted = self.wanted()
         self.chats = [c for c in await self.all_chats() if c.id in wanted]
         if not self.chats:
             raise NoChats("Не выбраны чаты. Выполните: python -m parser_core chats")
@@ -66,7 +82,7 @@ class Live:
 
     async def change_chats(self) -> None:
         """Applies a new list of chats without stopping."""
-        wanted, before = set(self.config.chats), {c.id for c in self.chats}
+        wanted, before = self.wanted(), {c.id for c in self.chats}
         for chat_id in before - wanted:
             self.state.forget_chat(_bare(chat_id))
         if wanted - {c.id for c in self.known}:  # joined after the start
@@ -114,11 +130,13 @@ class Live:
     async def _catch_up_chat(self, chat) -> None:
         bare = _bare(chat.id)
         last = self.state.last_id(bare)
-        if last is None or not self.config.catch_up:  # a new chat: history is not touched
+        hours = [run.config.catch_up_hours for run in self.bots.values()
+                 if run.listens(bare) and run.config.catch_up]
+        if last is None or not hours:  # a new chat: history is not touched
             self.state.set_last_id(bare, await self.source.latest_id(chat))
             self.state.commit()
             return
-        since = self.clock() - self.config.catch_up_hours * 3600
+        since = self.clock() - max(hours) * 3600
         missed = await self.source.messages_after(chat, last, since)
         for message in missed:
             self.receive(message, missed=True)
@@ -142,7 +160,8 @@ class Live:
             await self.step()
             if self.clock() - hour > 3600:
                 hour = self.clock()
-                self.state.purge_hashes(int(hour) - self.config.duplicate_hours * 3600)
+                keep = max((r.config.duplicate_hours for r in self.bots.values()), default=24)
+                self.state.purge_hashes(int(hour) - keep * 3600)
                 self.state.purge_seen()
                 self.state.commit()
                 if online and not await self.source.logged_in():
@@ -164,20 +183,33 @@ class Live:
     async def _handle(self, group: Group) -> None:
         keys = [(m.chat_id, m.msg_id) for m in group.messages]
         missed = any(key in self._missed for key in keys)
-        try:
-            decision = await self.pipeline.process(group)
-        except AIConfigError as e:
-            decision = Decision("pending_ai", str(e))
-            decision.journal_id = self.state.log(group, decision.reason, decision.detail)
-            self.on_event("problem", ("ai", e))
-            self.say(f"Проверьте ключ Anthropic и баланс: {e}")
-        if decision.reason == "pending_ai":
-            self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
-                                 decision.journal_id)
-        self._report(group, decision)
-        if decision.reason == "sent":
-            await self._deliver(group, decision.verdict.title, missed)
+        photos: list | None = None  # downloaded once, even if several bots send the card
+        for run in list(self.bots.values()):  # a started group is finished for every bot
+            if not run.listens(group.first.chat_id) or (missed and not self._wants_missed(
+                    run, group)):
+                continue
+            try:
+                decision = await run.pipeline.process(group)
+            except AIConfigError as e:
+                decision = Decision("pending_ai", str(e))
+                decision.journal_id = self.state.log(group, decision.reason, decision.detail,
+                                                     bot_id=run.config.id)
+                self.on_event("problem", ("ai", e))
+                self.say(f"Проверьте ключ Anthropic и баланс: {e}")
+            if decision.reason == "pending_ai":
+                self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
+                                     decision.journal_id, run.config.id)
+            self._report(run, group, decision)
+            if decision.reason == "sent":
+                if photos is None:
+                    photos = await self._photos(run, group)
+                await self._deliver(run, group, decision.verdict.title, missed, photos)
+            self.state.commit()
         self._finish(keys)
+
+    def _wants_missed(self, run: BotRun, group: Group) -> bool:
+        hours = run.config.catch_up_hours * 3600
+        return run.config.catch_up and self.clock() - group.last_date <= hours
 
     def _finish(self, keys: list[tuple]) -> None:
         for chat_id, msg_id in keys:
@@ -200,13 +232,18 @@ class Live:
         if not (row := self.state.due_retry(now)):
             return
         group, missed = _unpack(row["payload"])
-        if now - group.last_date > self.config.catch_up_hours * 3600:
+        run = self.bots.get(row["bot_id"])
+        if run is None:  # the bot is switched off: try again later
+            self.state.postpone_retry(row["id"], now + 1800)
+            self.state.commit()
+            return
+        if now - group.last_date > run.config.catch_up_hours * 3600:
             if row["journal_id"] is not None:
                 self.state.relog(row["journal_id"], "ai_late")
             self.state.drop_retry(row["id"])
         else:
             try:
-                decision = await self.pipeline.recheck(group, row["journal_id"])
+                decision = await run.pipeline.recheck(group, row["journal_id"])
             except AIConfigError as e:
                 decision = Decision("pending_ai", str(e))
                 self.on_event("problem", ("ai", e))
@@ -215,33 +252,39 @@ class Live:
                 self.state.postpone_retry(row["id"], now + pause)
             else:
                 self.state.drop_retry(row["id"])
-                self._report(group, decision)
+                self._report(run, group, decision)
                 if decision.reason == "sent":
-                    await self._deliver(group, decision.verdict.title, missed)
+                    photos = await self._photos(run, group)
+                    await self._deliver(run, group, decision.verdict.title, missed, photos)
         self.state.commit()
 
-    async def _deliver(self, group: Group, title: str, missed: bool) -> None:
-        photos = []
-        if any(m.has_media for m in group.messages):
-            try:
-                photos = await self.source.photos(
-                    group.first.chat_id, group.msg_ids, self.config.max_photos)
-            except Exception as e:  # the card matters more than its photos
-                self.say(f"Фото не скачались: {type(e).__name__}")
+    async def _photos(self, run: BotRun, group: Group) -> list:
+        if not any(m.has_media for m in group.messages):
+            return []
         try:
-            if not await self.outbox.deliver(group, title, photos, missed):
+            return await self.source.photos(group.first.chat_id, group.msg_ids,
+                                            run.config.max_photos)
+        except Exception as e:  # the card matters more than its photos
+            self.say(f"Фото не скачались: {type(e).__name__}")
+            return []
+
+    async def _deliver(self, run: BotRun, group: Group, title: str, missed: bool,
+                       photos: list) -> None:
+        try:
+            if not await run.outbox.deliver(group, title, photos[:run.config.max_photos],
+                                            missed):
                 self.say("Нет связи с ботом, карточка отправится позже.")
         except BotError as e:
-            self.on_event("problem", ("bot", e))
+            self.on_event("problem", ("bot", (run.config.id, e)))
             self.say(f"Бот не смог отправить карточку: {e}")
 
-    def _report(self, group: Group, decision: Decision) -> None:
+    def _report(self, run: BotRun, group: Group, decision: Decision) -> None:
         if decision.reason in ("sent", "ai_not_seeking", "ai_not_match"):
             self.on_event("ok", "ai")
-        self.on_event("decision", decision.reason)
+        self.on_event("decision", (run.config.id, decision.reason))
         text = " ".join(group.text.split())[:50]
         clock = time.strftime("%H:%M", time.localtime(group.last_date))
-        self.say(f"{clock} «{group.first.chat_title}» | "
+        self.say(f"{clock} «{group.first.chat_title}» → {run.config.name} | "
                  f"{REASONS.get(decision.reason, decision.reason)}: {text}")
 
 

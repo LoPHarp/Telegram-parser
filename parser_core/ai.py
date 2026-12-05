@@ -5,7 +5,13 @@ from dataclasses import dataclass, field
 
 import anthropic
 
-from .config import Config
+from .config import BotConfig
+
+# USD per million tokens: input, output, cache read, cache write (for the terminal tools)
+PRICES = {
+    "haiku": [0.10, 0.50, 0.01, 0.125],
+    "sonnet": [2.00, 10.00, 0.10, 2.50],
+}
 
 HAIKU_SYSTEM = """Ты проверяешь сообщения из Telegram-чатов. Вопрос один:
 человек ИЩЕТ исполнителя на какую-то работу или услугу?
@@ -135,7 +141,7 @@ def _check(data: dict, schema: dict) -> dict:
 
 @dataclass
 class AI:
-    config: Config
+    config: BotConfig
     client: anthropic.AsyncAnthropic
     usage: dict = field(default_factory=lambda: {"haiku": Usage(), "sonnet": Usage()})
     on_cost: Callable[[str, float], None] = lambda stage, dollars: None
@@ -198,7 +204,7 @@ class AI:
         self.usage[stage].add(response.usage)
         one = Usage()
         one.add(response.usage)
-        self.on_cost(stage, one.cost(self.config.prices[stage]))
+        self.on_cost(stage, one.cost(PRICES[stage]))
         return response
 
     @staticmethod
@@ -210,4 +216,4 @@ class AI:
             raise AIUnavailable(f"not JSON (stop reason {response.stop_reason})") from e
 
     def cost(self) -> float:
-        return sum(u.cost(self.config.prices[stage]) for stage, u in self.usage.items())
+        return sum(u.cost(PRICES[stage]) for stage, u in self.usage.items())

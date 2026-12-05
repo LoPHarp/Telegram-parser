@@ -1,34 +1,17 @@
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPlainTextEdit,
-    QSpinBox,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+"""General settings, the same for all bots: behind the gear at the top."""
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from .. import icons, theme
-from ..setup_steps import BotStep, KeyStep, LoginStep
-from ..widgets import (
-    Clickable,
-    Page,
-    ToggleRow,
-    button,
-    clear,
-    label,
-    plural,
-    restyle,
-    row,
-    scrolled,
-)
+from ..setup_steps import KeyStep, LoginStep
+from ..widgets import Clickable, Page, ToggleRow, button, clear, label, plural, row, scrolled
 
-SECTIONS = ("crew", "bot", "account", "key", "missed", "black", "computer")
+SECTIONS = ("account", "key", "black", "computer")
 
 
 class SettingsPage(Page):
     keep_awake = Signal(bool)
+    back = Signal()
 
     def __init__(self, core, autostart):
         super().__init__(core, scroll=False)
@@ -51,14 +34,14 @@ class SettingsPage(Page):
     def _menu(self) -> QWidget:
         content = QWidget()
         box = QVBoxLayout(content)
-        box.setContentsMargins(36, 34, 36, 30)
+        box.setContentsMargins(36, 22, 36, 30)
         box.setSpacing(10)
-        box.addWidget(label("Настройки", "title"))
+        box.addLayout(row(button(" Все схемы", "link", self.back.emit, "back"), None))
+        box.addWidget(label("Общие настройки", "title"))
+        box.addWidget(label("Они одинаковые для всех схем.", "muted"))
         box.addSpacing(8)
-        for name, title in (("crew", "Описание бригады"), ("bot", "Куда присылать заказы"),
-                            ("account", "Аккаунт Telegram"), ("key", "Ключ и расходы"),
-                            ("missed", "Пропущенные сообщения"), ("black", "Чёрный список"),
-                            ("computer", "Компьютер")):
+        for name, title in (("account", "Аккаунт Telegram"), ("key", "Ключ Anthropic"),
+                            ("black", "Чёрный список"), ("computer", "Компьютер")):
             line = Clickable()
             inside = QHBoxLayout(line)
             inside.setContentsMargins(22, 15, 18, 15)
@@ -80,7 +63,7 @@ class SettingsPage(Page):
         box = QVBoxLayout(content)
         box.setContentsMargins(36, 22, 36, 30)
         box.setSpacing(16)
-        box.addLayout(row(button(" Настройки", "link", self.close_section, "back"), None))
+        box.addLayout(row(button(" Общие настройки", "link", self.close_section, "back"), None))
         box.addWidget(label(title, "title"))
         if text:
             box.addWidget(label(text, "muted", wrap=True))
@@ -127,80 +110,23 @@ class SettingsPage(Page):
 
     def show_data(self, data: dict) -> None:
         self.data = data
-        spent = sum(data["spent"].values())
         number = len(data["blacklist"])
         for name, text in (
-                ("bot", "Подключено" if data["has_bot"] else "Не подключено"),
-                ("account", data["account"]),
-                ("key", f"≈ {money(spent)} в этом месяце" if data["has_key"] else "Нет ключа"),
-                ("missed", f"За {data['catch_up_hours']} ч" if data["catch_up"] else "Выключено"),
+                ("account", data["account"] or "Не подключён"),
+                ("key", "Сохранён" if data["has_key"] else "Нет ключа"),
                 ("black", f"{number} {plural(number, 'человек', 'человека', 'человек')}"
                  if number else "Пусто")):
             self.values[name].setText(text)
-        if not self.crew_text.hasFocus():
-            self.crew_text.setPlainText(data["crew_description"])
-            self.crew_note.clear()
         self.account_name.setText(data["account"] or "Аккаунт подключён")
-        self.missed_on.toggle.set_quietly(data["catch_up"])
-        if not self._hours_timer.isActive():  # a fresh change is not saved yet
-            with QSignalBlocker(self.missed_hours):
-                self.missed_hours.setValue(data["catch_up_hours"])
-        self.missed_hours.setEnabled(data["catch_up"])
         self.awake.toggle.set_quietly(data["keep_awake"])
         self.auto.toggle.set_quietly(self.autostart.enabled())
         self.auto.toggle.setEnabled(self.autostart.supported)
-        self.spent_text.setText(
-            f"В этом месяце потрачено примерно {money(spent)}\n"
-            f"Первая проверка: {money(data['spent'].get('haiku', 0))}\n"
-            f"Подробная проверка: {money(data['spent'].get('sonnet', 0))}")
         self._show_black(data["blacklist"])
 
     def _save(self, **values) -> None:
         self.core.ask(self, "update", values, done=lambda _: self.refresh())
 
     # --- sections ---
-
-    def _crew(self) -> QWidget:
-        area, box = self._section(
-            "Описание бригады",
-            "Напишите простыми словами, за какую работу вы берётесь и за какую нет. "
-            "По этому тексту программа решает, подходит ли вам заказ.")
-        self.crew_text = QPlainTextEdit()
-        self.crew_text.setMinimumHeight(280)
-        self.crew_note = label("", "good")
-        box.addWidget(self.crew_text, 1)
-        box.addLayout(row(button("Сохранить", "main", self._save_crew), self.crew_note, None))
-        return area
-
-    def _save_crew(self) -> None:
-        text = self.crew_text.toPlainText().strip()
-        restyle(self.crew_note, "good" if text else "error")
-        if not text:
-            self.crew_note.setText("Описание не может быть пустым.")
-            return
-        self.core.ask(self, "update", {"crew_description": text},
-                      done=lambda _: self.crew_note.setText("Сохранено"),
-                      failed=self.crew_note.setText)
-
-    def _bot(self) -> QWidget:
-        area, box = self._section("Куда присылать заказы",
-                                  "Заказы приходят от бота в выбранный чат.")
-        step = self.steps["bot"] = BotStep(self.core)
-        step.done.connect(self._step_done)
-        step.hide()
-
-        def other_chat() -> None:
-            self._start_step("bot")
-            step.token_box.hide()
-            step.connect_bot(None)
-
-        box.addLayout(row(button("Выбрать другой чат", "main", other_chat),
-                          button("Подключить другого бота", "",
-                                 lambda: self._start_step("bot")), None))
-        box.addSpacing(10)
-        box.addWidget(step)
-        box.addStretch()
-        return area
 
     def _account(self) -> QWidget:
         area, box = self._section("Аккаунт Telegram",
@@ -218,10 +144,9 @@ class SettingsPage(Page):
         return area
 
     def _key(self) -> QWidget:
-        area, box = self._section("Ключ и расходы")
-        self.spent_text = label("", "text", wrap=True)
-        box.addWidget(self.spent_text)
-        box.addWidget(label("Точную сумму показывает сайт Anthropic.", "muted"))
+        area, box = self._section(
+            "Ключ Anthropic", "По нему нейросети читают сообщения. Расходы и пополнение счёта "
+                              "смотрите на сайте Anthropic.")
         step = self.steps["key"] = KeyStep(self.core)
         step.done.connect(self._step_done)
         step.hide()
@@ -231,29 +156,11 @@ class SettingsPage(Page):
         box.addStretch()
         return area
 
-    def _missed(self) -> QWidget:
-        area, box = self._section("Пропущенные сообщения")
-        self.missed_on = ToggleRow(
-            "Разбирать пропущенное",
-            "Если компьютер был выключен, программа проверит то, что пришло без неё.")
-        self.missed_on.changed.connect(lambda on: self._save(catch_up=on))
-        box.addWidget(self.missed_on)
-        self.missed_hours = QSpinBox(minimum=1, maximum=168, suffix=" ч")
-        self.missed_hours.setFixedWidth(120)
-        self._hours_timer = QTimer(self, singleShot=True, interval=600)
-        self._hours_timer.timeout.connect(
-            lambda: self._save(catch_up_hours=self.missed_hours.value()))
-        self.missed_hours.valueChanged.connect(lambda _: self._hours_timer.start())
-        box.addLayout(row(label("За сколько последних часов", "text"), self.missed_hours, None))
-        box.addWidget(label("Заказы старше обычно уже кто-то забрал.", "muted"))
-        box.addStretch()
-        return area
-
     def _black(self) -> QWidget:
         area, box = self._section(
             "Чёрный список",
-            "Сообщения этих людей программа не показывает. Сюда попадают те, "
-            "у кого вы нажали «Реклама» под карточкой.")
+            "Сообщения этих людей не получает ни одна схема. Сюда попадают те, "
+            "у кого нажали «Реклама» под карточкой любой схемы.")
         self.black_list = QVBoxLayout()
         self.black_list.setSpacing(8)
         box.addLayout(self.black_list)
@@ -295,6 +202,3 @@ class SettingsPage(Page):
         self.keep_awake.emit(on)
         self._save(keep_awake=on)
 
-
-def money(dollars: float) -> str:
-    return f"${dollars:.2f}" if dollars >= 0.005 or dollars == 0 else "меньше $0.01"

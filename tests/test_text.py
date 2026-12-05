@@ -1,6 +1,6 @@
 import pytest
 
-from parser_core.config import Config
+from parser_core.config import BotConfig as Config
 from parser_core.text import count_links, count_phones, stem_pattern
 
 

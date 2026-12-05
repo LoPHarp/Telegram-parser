@@ -102,6 +102,11 @@ class World:
     async def status(self, name):
         await self.until(lambda: self.engine.status == name)
 
+    @property
+    def bot_id(self):
+        """The bot made from the one-bot settings written above."""
+        return self.engine.config.bots[0].id
+
     def run(self, scenario):
         async def main():
             await self.engine.open()
@@ -130,20 +135,32 @@ def test_reads_sends_and_shows_the_order(world):
         await world.until(lambda: any(m == "sendMessage" for b in world.bots for m, _ in b.sent))
         await world.until(lambda: ("decision", None) in world.events)
         home = await engine.home()
-        assert home["counts"] == {"read": 1, "sent": 1, "dropped": 0}
-        assert home["orders"][0]["title"] == "Плитка" and home["last_message"]
-        assert (await engine.settings())["account"] == "Заказы"
+        assert home["account"] == "Заказы" and home["last_message"]
+        [bot] = home["bots"]
+        assert (bot["name"], bot["sent"], bot["chats"], bot["working"]) == ("Заказы", 1, 1, True)
+        [row] = await engine.journal(world.bot_id, "orders")
+        assert row["title"] == "Плитка"
 
     world.run(scenario)
 
 
-def test_pause_and_resume(world):
+def test_one_bot_settings_move_into_the_first_bot(world):
     async def scenario(engine):
         await world.status("working")
-        await engine.set_paused(True)
-        await world.until(lambda: engine.live is None)
-        assert engine.status == "paused"
-        await engine.set_paused(False)
+        assert world.secrets[f"bot_token:{world.bot_id}"] == "123:abc"
+        saved = json.loads(world.config_path.read_text(encoding="utf-8"))
+        assert "chats" not in saved and saved["bots"][0]["chats"] == [CHAT_ID]
+
+    world.run(scenario)
+
+
+def test_switched_off_bot_stops_reading(world):
+    async def scenario(engine):
+        await world.status("working")
+        await engine.update_bot(world.bot_id, {"active": False})
+        await world.status("idle")
+        assert not (await engine.home())["bots"][0]["working"]
+        await engine.update_bot(world.bot_id, {"active": True})
         await world.status("working")
 
     world.run(scenario)
@@ -154,8 +171,8 @@ def test_unfinished_setup_and_finishing_it(world):
 
     async def scenario(engine):
         await world.status("setup")
-        assert (await engine.setup_state()) == {"api": True, "login": True, "chats": True,
-                                                "bot": True, "key": False}
+        assert (await engine.setup_state()) == {"api": True, "login": True, "key": False,
+                                                "bot": True}
         world.key_works = False
         with pytest.raises(UserError, match="не подходит"):
             await engine.set_key("wrong")
@@ -180,7 +197,7 @@ def test_lost_login_waits_for_a_new_one(world, monkeypatch):
     async def scenario(engine):
         await world.status("login_lost")
         with pytest.raises(UserError, match="слетел"):
-            await engine.chats()
+            await engine.chats(world.bot_id)
         await engine.start_login()
         await world.until(lambda: ("password", False) in world.events)
         assert ("qr", "tg://login") in world.events
@@ -215,13 +232,15 @@ def test_no_connection_is_shown_and_retried(world, monkeypatch):
 def test_chats_are_switched_at_once(world):
     async def scenario(engine):
         await world.status("working")
-        await engine.set_chat(-1000000000099, True)
+        await engine.set_chat(world.bot_id, -1000000000099, True)
         assert len(world.source.listened) == 2
-        assert len(load_config(world.config_path).chats) == 2
-        await engine.set_chat(CHAT_ID, False)
+        assert len(load_config(world.config_path).bots[0].chats) == 2
+        chats = await engine.chats(world.bot_id)
+        assert [c["on"] for c in chats] == [True, True]
+        await engine.set_chat(world.bot_id, CHAT_ID, False)
         assert [c.id for c in world.source.listened] == [-1000000000099]
-        await engine.set_chat(-1000000000099, False)
-        await world.status("setup")
+        await engine.set_chat(world.bot_id, -1000000000099, False)
+        await world.status("idle")
 
     world.run(scenario)
 
@@ -229,20 +248,91 @@ def test_chats_are_switched_at_once(world):
 def test_bot_change_is_saved_only_when_finished(world):
     async def scenario(engine):
         await world.status("working")
+        key = f"bot_token:{world.bot_id}"
         with pytest.raises(UserError, match="токен"):
-            await engine.check_bot("bad")
-        assert await engine.check_bot("456:def") == "test_bot"
-        assert world.secrets["bot_token"] == "123:abc"
+            await engine.check_bot(world.bot_id, "bad")
+        assert await engine.check_bot(world.bot_id, "456:def") == "test_bot"
+        assert world.secrets[key] == "123:abc"
         world.bots[-1].updates = [{"update_id": 1, "message": {
             "chat": {"id": -77, "title": "Заказы"}, "from": {"first_name": "Иван"}}}]
         await world.until(lambda: ("bot_chat", (-77, "Заказы")) in world.events)
         await engine.choose_bot_chat(-77)
-        assert world.secrets["bot_token"] == "456:def"
-        assert load_config(world.config_path).bot_chat_id == -77
-        assert engine.outbox.chat_id == -77 and world.bots[0].closed
+        assert world.secrets[key] == "456:def"
+        assert load_config(world.config_path).bots[0].bot_chat_id == -77
+        assert engine.outboxes[world.bot_id].chat_id == -77 and world.bots[0].closed
         world.source.push(now_order())  # cards go to the new place without a restart
         await world.until(lambda: any(p["chat_id"] == -77 for m, p in world.bots[-1].sent
                                       if p.get("reply_markup")))
+
+    world.run(scenario)
+
+
+async def connect(engine, bot_id, token, chat_id):
+    """Connects a bot the way the window does: token, a message from the chat, the choice."""
+    await engine.check_bot(bot_id, token)
+    engine._bot_setup.updates = [{"update_id": 1, "message": {
+        "chat": {"id": chat_id, "title": "Группа"}, "from": {"first_name": "Иван"}}}]
+    for _ in range(300):  # the window waits for the chat to write, too
+        if chat_id in engine._chat_titles:
+            break
+        await asyncio.sleep(0.01)
+    await engine.choose_bot_chat(chat_id)
+
+
+def test_second_bot_gets_its_own_cards(world):
+    async def scenario(engine):
+        await world.status("working")
+        with pytest.raises(UserError, match="название"):
+            await engine.add_bot("   ")
+        second = await engine.add_bot("  Второй   бот ")
+        assert (await engine.bot(second))["name"] == "Второй бот"
+        assert (await engine.home())["bots"][1]["problem"] == "Бот не подключён"
+        await connect(engine, second, "456:def", -88)
+        assert (await engine.home())["bots"][1]["problem"] == "Не выбраны чаты"
+        await engine.set_chat(second, CHAT_ID, True)
+        await world.until(lambda: engine.live is not None and len(engine.live.bots) == 2)
+        world.source.push(now_order())
+
+        def cards_to(chat_id):
+            return [p for b in world.bots for m, p in b.sent
+                    if m == "sendMessage" and p["chat_id"] == chat_id and p.get("reply_markup")]
+
+        await world.until(lambda: cards_to(5) and cards_to(-88))
+        assert [len(await engine.journal(i)) for i in (world.bot_id, second)] == [1, 1]
+        assert (await engine.bot(second))["destination"] == "@test_bot, чат «Группа»"
+
+    world.run(scenario)
+
+
+def test_two_schemes_share_one_telegram_bot(world):
+    async def scenario(engine):
+        await world.status("working")
+        second = await engine.add_bot("Вторая")
+        [place] = await engine.destinations(second)
+        assert place["id"] == world.bot_id and "«Заказы»" in place["text"]
+        await engine.use_destination(second, world.bot_id)
+        assert world.secrets[f"bot_token:{second}"] == "123:abc"
+        assert await engine.destinations(second) == []  # it already sends there
+        assert engine.outboxes[second].bot is engine.outboxes[world.bot_id].bot
+        assert len(engine._buttons) == 1  # one token: one listener for the buttons
+        await engine.set_chat(second, CHAT_ID, True)
+        await world.until(lambda: engine.live is not None and len(engine.live.bots) == 2)
+        world.source.push(now_order())
+        await world.until(lambda: len([m for m, p in world.bots[0].sent
+                                       if m == "sendMessage" and p.get("reply_markup")]) == 2)
+
+    world.run(scenario)
+
+
+def test_deleted_bot_is_gone_with_its_token(world):
+    async def scenario(engine):
+        await world.status("working")
+        await engine.delete_bot(world.bot_id)
+        await world.status("idle")
+        assert not any(k.startswith("bot_token:") for k in world.secrets)
+        assert load_config(world.config_path).bots == []
+        with pytest.raises(UserError, match="уже нет"):
+            await engine.bot("whatever")
 
     world.run(scenario)
 
@@ -252,12 +342,13 @@ def test_rejected_message_can_be_sent_by_hand(world):
         await world.status("working")
         world.source.push(now_order(text="Предлагаем ремонт, а ещё ищем плиточника"))
         await world.until(lambda: engine.state.counts(0)["read"] == 1)
-        [row] = await engine.journal("dropped")
+        [row] = await engine.journal(world.bot_id, "dropped")
         assert row["reason"] == "Похоже на рекламу" and row["can_correct"]
         assert await engine.was_order(row["id"])
-        [row] = await engine.journal("orders")
+        [row] = await engine.journal(world.bot_id, "orders")
         assert row["reason"].startswith("Вы отметили") and not row["can_correct"]
-        assert engine.state.examples() == [("Предлагаем ремонт, а ещё ищем плиточника", "заказ")]
+        assert engine.state.examples(world.bot_id) == [
+            ("Предлагаем ремонт, а ещё ищем плиточника", "заказ")]
         with pytest.raises(UserError):
             await engine.was_order(row["id"])
 
@@ -267,20 +358,13 @@ def test_rejected_message_can_be_sent_by_hand(world):
 def test_words_apply_at_once(world):
     async def scenario(engine):
         await world.status("working")
-        await engine.update({"keywords": ["шишка"], "keywords_enabled": True})
-        assert not engine.live.pipeline.filters.has_keywords("нужна плитка")
-        assert json.loads(world.config_path.read_text(encoding="utf-8"))["keywords"] == ["шишка"]
-
-    world.run(scenario)
-
-
-def test_spending_is_kept(world):
-    async def scenario(engine):
-        engine._spent("haiku", 0.01)
-        engine._spent("haiku", 0.02)
-        engine._spent("sonnet", 0.5)
-        spent = (await engine.settings())["spent"]
-        assert spent == pytest.approx({"haiku": 0.03, "sonnet": 0.5})
+        await engine.update_bot(world.bot_id, {"keywords": ["шишка"], "keywords_enabled": True})
+        filters = engine.live.bots[world.bot_id].pipeline.filters
+        assert not filters.has_keywords("нужна плитка")
+        saved = json.loads(world.config_path.read_text(encoding="utf-8"))
+        assert saved["bots"][0]["keywords"] == ["шишка"]
+        with pytest.raises(ValueError):
+            await engine.update_bot(world.bot_id, {"api_hash": "x"})
 
     world.run(scenario)
 
@@ -311,19 +395,9 @@ def test_journal_files_are_written(world, tmp_path):
         assert folder == str(tmp_path / "journal")
         [line] = (tmp_path / "journal/orders.jsonl").read_text(encoding="utf-8").splitlines()
         assert json.loads(line)["ai"]["title"] == "Плитка"
+        assert json.loads(line)["scheme"] == "Заказы"
         world.source.push(now_order(102, "Нужна няня на вечер сегодня", author="other"))
         await world.until(lambda: engine.state.counts(0)["read"] == 2)
 
     world.run(scenario)  # leaving the program brings the files up to date
     assert len((tmp_path / "journal/all.jsonl").read_text(encoding="utf-8").splitlines()) == 2
-
-
-def test_empty_description_is_pointed_out(world):
-    async def scenario(engine):
-        await world.status("working")
-        await engine.update({"crew_description": ""})
-        assert "Опишите в настройках" in (await engine.home())["problem"]
-        await engine.update({"crew_description": "Берём ремонт"})
-        assert (await engine.home())["problem"] == ""
-
-    world.run(scenario)

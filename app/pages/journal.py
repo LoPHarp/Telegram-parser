@@ -69,6 +69,7 @@ class Entry(QFrame):
 class JournalPage(Page):
     def __init__(self, core):
         super().__init__(core, "Журнал", scroll=False)
+        self.bot_id = ""
         self.kind, self.last = "all", None
         self.group = QButtonGroup(self)
         self.tabs = {}
@@ -123,7 +124,7 @@ class JournalPage(Page):
 
     def reload(self) -> None:
         self.fresh.hide()
-        self.core.ask(self, "journal", self.kind,
+        self.core.ask(self, "journal", self.bot_id, self.kind,
                       done=lambda rows, kind=self.kind: kind == self.kind and self._start(rows))
 
     def _start(self, rows: list[dict]) -> None:
@@ -139,7 +140,7 @@ class JournalPage(Page):
 
     def _load_more(self) -> None:
         self.more.setEnabled(False)
-        self.core.ask(self, "journal", self.kind, self.last,
+        self.core.ask(self, "journal", self.bot_id, self.kind, self.last,
                       done=lambda rows, kind=self.kind: kind == self.kind and self._add(rows),
                       failed=lambda text: self.more.setEnabled(True))
 

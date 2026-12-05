@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict, dataclass
 
 from .ai import AI, AIUnavailable, Verdict
-from .config import Config
+from .config import BotConfig
 from .filters import Filters
 from .models import Group
 from .state import State
@@ -37,7 +37,7 @@ class Decision:
 
 
 class Pipeline:
-    def __init__(self, config: Config, state: State, ai: AI | None = None,
+    def __init__(self, config: BotConfig, state: State, ai: AI | None = None,
                  retry_delays: tuple[float, ...] = (2, 8, 30)):
         self.config = config
         self.state = state
@@ -57,7 +57,7 @@ class Pipeline:
         else:
             decision = await self._ask_ai(group.text)
         decision.journal_id = self.state.log(group, decision.reason, decision.detail,
-                                             _verdict(decision))
+                                             _verdict(decision), self.config.id)
         return decision
 
     async def recheck(self, group: Group, journal_id: int | None) -> Decision:
@@ -66,7 +66,7 @@ class Pipeline:
         if decision.reason != "pending_ai":
             if journal_id is None:
                 journal_id = self.state.log(group, decision.reason, decision.detail,
-                                            _verdict(decision))
+                                            _verdict(decision), self.config.id)
             else:
                 self.state.relog(journal_id, decision.reason, decision.detail,
                                  _verdict(decision))
@@ -77,7 +77,7 @@ class Pipeline:
         try:
             if not await self._retry(self.ai.seeking, text):
                 return Decision("ai_not_seeking")
-            verdict = await self._retry(self.ai.assess, text, self.state.examples())
+            verdict = await self._retry(self.ai.assess, text, self.state.examples(self.config.id))
         except AIUnavailable as e:
             return Decision("pending_ai", str(e))
         if verdict.refused:

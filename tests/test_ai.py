@@ -8,7 +8,7 @@ import pytest
 
 from helpers import group
 from parser_core.ai import AI, AIConfigError, AIUnavailable
-from parser_core.config import Config
+from parser_core.config import BotConfig as Config
 from parser_core.pipeline import Pipeline
 from parser_core.state import State
 

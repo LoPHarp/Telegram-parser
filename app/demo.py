@@ -24,19 +24,26 @@ def _row(number, minutes, author, chat, text, title="", reason="", sent=False):
             "reason": reason or "Заказ, прислан вам"}
 
 
+def _bot(bot_id, name, chats, sent, active=True, has_bot=True):
+    return {"id": bot_id, "name": name, "active": active, "chat_ids": set(chats), "sent": sent,
+            "has_bot": has_bot, "destination": "@demo_orders_bot, чат «Заказы»" if has_bot else "", "catch_up": True, "catch_up_hours": 24, "short_check": True,
+            "min_length": 10, "duplicate_check": True, "ad_check": True,
+            "keywords_enabled": False, "keywords": KEYWORDS[:60],
+            "stop_words": ["ищу работу", "маникюр", "няня", "аренда авто"],
+            "crew_description": "Берём любой ремонт, стройку и монтаж: электрика, сантехника, "
+                                "плитка, двери, мебель.\n\nНе берём: уборку и перевозки."}
+
+
 class DemoEngine:
     def __init__(self, emit, ready: bool = True):
         self.emit, self.ready = emit, ready
         self.status, self.problem = "working", ""
-        self.values = {"catch_up": True, "catch_up_hours": 24, "keep_awake": True,
-                       "keywords_enabled": False, "keywords": KEYWORDS[:60],
-                       "stop_words": ["ищу работу", "маникюр", "няня", "аренда авто"],
-                       "crew_description": "Берём любой ремонт, "
-                                           "стройку и монтаж: электрика, сантехника, плитка, "
-                                           "двери, мебель.\n\nНе берём: уборку и перевозки.",
-                       "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")],
-                       "account": "Бригада", "spent": {"haiku": 0.21, "sonnet": 0.94},
-                       "has_key": True, "has_bot": True}
+        self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
+                       "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
+        self.bots = [_bot("a", "Заказы", {0, 1, 2}, 128),
+                     _bot("b", "Крупные объекты", {0, 4}, 1_204_517),
+                     _bot("c", "Мелкий ремонт", {2, 3}, 0, active=False),
+                     _bot("d", "Новая схема", set(), 0, has_bot=False)]
         self.rows = [
             _row(9, 12, "Анна К.", "Ремонт и стройка", "Нужна бригада для полного ремонта трешки, "
                  "материалы закуплены", "Ремонт квартиры под ключ", sent=True),
@@ -53,23 +60,66 @@ class DemoEngine:
             _row(4, 150, "Елена", "Мамы района", "Ищу няню на вечер пятницы",
                  reason="Не подходит бригаде"),
         ]
-        self.list = [{"id": n, "title": t, "channel": c, "on": on} for n, (t, c, on) in enumerate((
-            ("Ремонт и стройка", False, True), ("Работа и услуги", False, True),
-            ("Соседи", False, True), ("Мамы района", False, False),
-            ("Новости города", True, False), ("Барахолка", False, False),
-            ("Земляки", False, False)))]
+        self.list = [{"id": n, "title": t, "channel": c} for n, (t, c) in enumerate((
+            ("Ремонт и стройка", False), ("Работа и услуги", False), ("Соседи", False),
+            ("Мамы района", False), ("Новости города", True), ("Барахолка", False),
+            ("Земляки", False)))]
+
+    def _find(self, bot_id):
+        for bot in self.bots:
+            if bot["id"] == bot_id:
+                return bot
+        raise UserError("Этой схемы уже нет.")
 
     async def open(self): ...
 
     async def close(self): ...
 
     async def home(self):
-        return {"status": self.status, "problem": self.problem,
-                "last_message": time.time() - 120,
-                "counts": {"read": 1284, "dropped": 1276, "sent": 8},
-                "orders": [r for r in self.rows if r["sent"]][:3]}
+        bots = []
+        for b in self.bots:
+            problem = ("Бот не подключён" if not b["has_bot"] else
+                       "Не выбраны чаты" if not b["chat_ids"] else "")
+            bots.append({"id": b["id"], "name": b["name"], "active": b["active"],
+                         "chats": len(b["chat_ids"]), "sent": b["sent"], "problem": problem,
+                         "working": b["active"] and not problem and self.status == "working"})
+        return {"status": self.status, "account": self.values["account"],
+                "problem": self.problem, "last_message": time.time() - 120, "bots": bots}
 
-    async def journal(self, kind="all", before=None):
+    async def bot(self, bot_id):
+        b = self._find(bot_id)
+        return {**{k: v for k, v in b.items() if k != "chat_ids"}, "chats": len(b["chat_ids"])}
+
+    async def add_bot(self, name):
+        name = " ".join(name.split())
+        if not name:
+            raise UserError("Напишите название схемы.")
+        self.bots.append(_bot(f"n{len(self.bots)}", name, set(), 0, has_bot=False))
+        self.emit("bots")
+        return self.bots[-1]["id"]
+
+    async def update_bot(self, bot_id, values):
+        if "name" in values and not values["name"].strip():
+            raise UserError("Название не может быть пустым.")
+        self._find(bot_id).update(values)
+        self.emit("bots")
+
+    async def destinations(self, bot_id):
+        if self._find(bot_id)["has_bot"]:
+            return []
+        return [{"id": b["id"], "text": f"{b['destination']} (как в «{b['name']}»)"}
+                for b in self.bots if b["has_bot"]][:1]
+
+    async def use_destination(self, bot_id, from_id):
+        source = self._find(from_id)
+        self._find(bot_id).update(has_bot=True, destination=source["destination"])
+        self.emit("bots")
+
+    async def delete_bot(self, bot_id):
+        self.bots.remove(self._find(bot_id))
+        self.emit("bots")
+
+    async def journal(self, bot_id, kind="all", before=None):
         return [r for r in self.rows if kind == "all" or r["sent"] == (kind == "orders")]
 
     async def was_order(self, number):
@@ -79,7 +129,7 @@ class DemoEngine:
         raise UserError("Это выдуманные данные, файлов у них нет.")
 
     async def setup_state(self):
-        return dict.fromkeys(("api", "login", "chats", "bot", "key"), self.ready)
+        return dict.fromkeys(("api", "login", "key", "bot"), self.ready)
 
     async def settings(self):
         return self.values
@@ -90,15 +140,14 @@ class DemoEngine:
     async def unblock(self, author):
         self.values["blacklist"] = [p for p in self.values["blacklist"] if p[0] != author]
 
-    async def chats(self):
-        return self.list
+    async def chats(self, bot_id):
+        chosen = self._find(bot_id)["chat_ids"]
+        return [{**chat, "on": chat["id"] in chosen} for chat in self.list]
 
-    async def set_chat(self, number, on):
-        self.list[number]["on"] = on
-
-    async def set_paused(self, paused):
-        self.status = "paused" if paused else "working"
-        self.emit("status")
+    async def set_chat(self, bot_id, number, on):
+        chosen = self._find(bot_id)["chat_ids"]
+        (chosen.add if on else chosen.discard)(number)
+        self.emit("bots")
 
     async def set_api(self, number, text): ...
 
@@ -108,12 +157,15 @@ class DemoEngine:
     async def send_password(self, password):
         self.emit("login_done")
 
-    async def check_bot(self, token):
+    async def check_bot(self, bot_id, token):
         asyncio.get_running_loop().call_later(
             0.2, lambda: self.emit("bot_chat", (1, "Заказы")))
         return "demo_orders_bot"
 
-    async def choose_bot_chat(self, chat): ...
+    async def choose_bot_chat(self, chat):
+        for bot in self.bots:
+            bot.update(has_bot=True, destination="@demo_orders_bot, чат «Заказы»")
+        self.emit("bots")
 
     async def cancel_setup(self): ...
 
@@ -144,37 +196,48 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
         wait(350)
         window.grab().save(str(folder / f"{name}.png"))
 
-    window.open(0)
+    window.open_home()
+    window._refresh_status()
     shot("01-home")
     engine.problem = "На счёте Anthropic закончились деньги. Заказы подождут пополнения."
-    window.home.refresh()
+    window._refresh_status()
     shot("02-home-problem")
     engine.problem = ""
-    for number, status in enumerate(("paused", "offline", "login_lost"), 3):
+    for number, status in enumerate(("offline", "login_lost", "idle"), 3):
         engine.status = status
+        window._refresh_status()
         window.home.refresh()
         shot(f"0{number}-home-{status}")
     engine.status = "working"
-    for number, name in ((1, "06-chats"), (2, "07-journal"), (3, "08-words"), (4, "09-settings")):
-        window.open(number)
-        shot(name)
-    window.open(3)
-    window.words.open(1)
-    shot("08b-words-ignore")
-    for number, name in enumerate(window.settings.sections, 10):
-        window.settings.open(name)
+    window._refresh_status()
+    window.home.refresh()
+    for number, name in enumerate(("chats", "filters", "journal", "settings")):
+        window.open_bot("a", number)
+        shot(f"{6 + number:02}-bot-{name}")
+    window.bot.open(1)
+    window.bot.filters.open(1)
+    shot("07b-bot-filters-ignore")
+    window.bot.open(3)
+    window.bot.settings.start_connecting()
+    shot("09b-bot-connect")
+    window._go(window.new_bot)
+    shot("10-new-bot")
+    for number, name in enumerate(window.settings.sections, 11):
+        window.open_settings(name)
         shot(f"{number}-settings-{name}")
-    window.settings.open("account")
+    window.open_settings()
+    shot("15-settings")
+    window.open_settings("account")
     window.settings._start_step("account")
-    shot("17-settings-login")
-    window._open_wizard(dict.fromkeys(("api", "login", "chats", "bot", "key"), False))
+    shot("16-settings-login")
+    window._open_wizard(dict.fromkeys(("api", "login", "key", "bot"), False))
     for number, (name, step) in enumerate(window.wizard.steps):
         window.wizard._open(number)
         if name == "bot":
             step.connect_bot("1:demo")
-        shot(f"{18 + number}-wizard-{name}")
+        shot(f"{17 + number}-wizard-{name}")
     window.resize(960, 600)
-    window.open(0)
+    window.open_home()
     shot("25-home-small")
 
 

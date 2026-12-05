@@ -1,6 +1,13 @@
 """First run: one question at a time."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import icons, theme
 from .chat_list import ChatList
@@ -10,16 +17,42 @@ from .widgets import ToggleRow, button, label, row, scrolled
 
 class WelcomeStep(Step):
     title = "Добро пожаловать"
-    text = ("Программа читает ваши чаты в Telegram, находит заказы на ремонт и стройку "
-            "и присылает их вам. Настроим её за несколько шагов.")
+    text = ("Программа читает ваши чаты в Telegram, находит в них заказы и присылает их "
+            "вам через бота. Настроим её за несколько шагов.")
 
     def build(self) -> None:
         self.box.addLayout(row(button("Начать", "big", self.done.emit), None))
 
 
+class NewBotStep(Step):
+    title = "Первая схема"
+    text = ("Схема слушает выбранные чаты, отбирает из них заказы и присылает через "
+            "Telegram-бота. Потом можно добавить ещё. Как назовём первую?")
+    created = Signal(str)
+
+    def build(self) -> None:
+        self.name = QLineEdit(placeholderText="Например: Заказы")
+        self.name.setMaxLength(60)
+        self.name.returnPressed.connect(self.save)
+        self.box.addWidget(self.name)
+        self.next = button("Дальше", "main", self.save)
+        self.box.addLayout(row(self.next, None))
+
+    def save(self) -> None:
+        self.next.setEnabled(False)
+        self.core.ask(self, "add_bot", self.name.text(), done=self._made,
+                      failed=lambda text: (self.next.setEnabled(True), self.error.setText(text)))
+
+    def _made(self, bot_id: str) -> None:
+        self.next.setEnabled(True)
+        self.name.clear()
+        self.created.emit(bot_id)
+        self.done.emit()
+
+
 class ChatsStep(Step):
     title = "Где искать заказы"
-    text = "Включите чаты, которые программа будет читать."
+    text = "Включите чаты, которые будет читать эта схема."
 
     def build(self) -> None:
         self.list = ChatList(self.core)
@@ -71,9 +104,11 @@ class Wizard(QWidget):
         self.setAttribute(Qt.WA_StyledBackground)
         self.steps: list[tuple[str, Step]] = [
             ("welcome", WelcomeStep(core)), ("api", ApiStep(core)), ("login", LoginStep(core)),
-            ("chats", ChatsStep(core)), ("bot", BotStep(core)), ("key", KeyStep(core)),
-            ("finish", FinishStep(core, autostart))]
+            ("key", KeyStep(core)), ("newbot", NewBotStep(core)), ("bot", BotStep(core)),
+            ("chats", ChatsStep(core)), ("finish", FinishStep(core, autostart))]
         self.number = 0
+        self.skip: set[str] = set()  # steps already done before the wizard opened
+        self.steps[4][1].created.connect(self._bot_made)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(48, 34, 48, 24)
         brand = QLabel()
@@ -108,13 +143,24 @@ class Wizard(QWidget):
         return scrolled(content)
 
     def begin(self, ready: dict) -> None:
-        """Opens the first step that is not finished yet."""
+        """Opens the first step that is not finished yet.
+
+        ready: api, login, key and bot (at least one bot exists). An existing bot is
+        connected and given chats on its own screen, not here.
+        """
+        self.skip = {"newbot", "bot", "chats"} if ready.get("bot") else set()
         if not any(ready.values()):
             self._open(0)
             return
         names = [name for name, _ in self.steps]
-        missing = next((n for n in names if n in ready and not ready[n]), "finish")
+        wanted = {**ready, "newbot": ready.get("bot", False)}
+        missing = next((n for n in names if n in wanted and n != "bot" and not wanted[n]),
+                       "finish")
         self._open(names.index(missing))
+
+    def _bot_made(self, bot_id: str) -> None:
+        self.steps[5][1].bot_id = bot_id
+        self.steps[6][1].list.bot_id = bot_id
 
     def _open(self, number: int) -> None:
         self._step().on_hide()
@@ -131,13 +177,21 @@ class Wizard(QWidget):
     def _next(self) -> None:
         if self.sender() not in (None, self._step()):
             return
-        if self.number + 1 < len(self.steps):
-            self._open(self.number + 1)
+        following = self.number + 1
+        while following < len(self.steps) - 1 and self.steps[following][0] in self.skip:
+            following += 1
+        if following < len(self.steps):
+            self._open(following)
         else:
             self.finished.emit()
 
     def _previous(self) -> None:
-        self._open(self.number - 1)
+        earlier = self.number - 1
+        # a made bot is not made twice: going back from its connection skips the name
+        while earlier > 0 and (self.steps[earlier][0] in self.skip
+                               or self.steps[earlier][0] == "newbot" and self.steps[5][1].bot_id):
+            earlier -= 1
+        self._open(earlier)
 
     def on_event(self, kind: str, data) -> None:
         self._step().on_event(kind, data)

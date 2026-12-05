@@ -186,8 +186,9 @@ class LoginStep(Step):
 
 class BotStep(Step):
     title = "Куда присылать заказы"
-    text = ("Заказы присылает бот. Создайте его в Telegram у @BotFather командой /newbot "
+    text = ("Заказы присылает бот Telegram. Создайте его у @BotFather командой /newbot "
             "и скопируйте сюда токен, который он пришлёт.")
+    bot_id = ""  # which of our bots is being connected
 
     def build(self) -> None:
         self.token_box = QWidget()
@@ -241,7 +242,8 @@ class BotStep(Step):
         """None: the bot that is already connected."""
         self.error.clear()
         self.next.setEnabled(False)
-        self.core.ask(self, "check_bot", token, done=self._checked, failed=self._failed)
+        self.core.ask(self, "check_bot", self.bot_id, token, done=self._checked,
+                      failed=self._failed)
 
     def _failed(self, text: str) -> None:
         self.next.setEnabled(True)

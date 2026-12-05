@@ -14,10 +14,9 @@ from telethon.errors import (
 )
 
 from .config import Config, get_session, set_session, update_config
-from .telegram import TelegramSource, make_client
+from .telegram import make_client
 
 LOCK_PORT = 47631
-KINDS = {"channel": "канал", "supergroup": "группа", "group": "обычная группа"}
 
 
 @contextmanager
@@ -105,45 +104,6 @@ async def login(config: Config) -> None:
             return
         await qr_login(client, show_qr, ask_password)
         set_session(client.session.save())
-        print("Вход выполнен. Дальше: python -m parser_core chats")
+        print("Вход выполнен. Чаты выбираются в окне программы: python -m app")
     finally:
         await client.disconnect()
-
-
-def parse_choice(answer: str, count: int) -> list[int]:
-    numbers = [int(n) for n in re.findall(r"\d+", answer)]
-    if wrong := [n for n in numbers if not 1 <= n <= count]:
-        raise ValueError(f"Нет чата с номером {wrong[0]}")
-    return sorted(set(numbers))
-
-
-async def choose_chats(config: Config, config_path: Path) -> None:
-    session = get_session()
-    if not session:
-        raise ValueError("Сначала войдите: python -m parser_core login")
-    client = make_client(config, session)
-    await client.connect()
-    try:
-        if not await client.is_user_authorized():
-            raise ValueError("Вход слетел. Выполните: python -m parser_core login")
-        chats = await TelegramSource(client).chats()
-    finally:
-        await client.disconnect()
-    print("\nГруппы и каналы аккаунта (отмеченные уже слушаются):")
-    for number, chat in enumerate(chats, 1):
-        mark = "x" if chat.id in config.chats else " "
-        print(f"{number:4}. [{mark}] {chat.title} ({KINDS[chat.type.split('_')[1]]})")
-    while True:
-        answer = input("\nНомера чатов, которые слушать, через пробел "
-                       "(Enter: оставить как есть): ")
-        if not answer.strip():
-            return
-        try:
-            numbers = parse_choice(answer, len(chats))
-        except ValueError as e:
-            print(e)
-            continue
-        update_config(config_path, chats=[chats[n - 1].id for n in numbers])
-        print("Будут слушаться:", ", ".join(chats[n - 1].title for n in numbers))
-        print("Запуск: python -m parser_core listen")
-        return

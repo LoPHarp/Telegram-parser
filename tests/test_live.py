@@ -10,10 +10,10 @@ from telethon.tl import types
 
 from helpers import msg
 from parser_core import telegram
-from parser_core.account import parse_choice, qr_text
+from parser_core.account import qr_text
 from parser_core.ai import AIConfigError, AIUnavailable, Verdict
-from parser_core.config import Config, update_config
-from parser_core.live import Live
+from parser_core.config import BotConfig, Config, update_config
+from parser_core.live import BotRun, Live
 from parser_core.pipeline import Pipeline
 from parser_core.state import State
 
@@ -33,12 +33,13 @@ class Clock:
 class FakeSource:
     def __init__(self, history=(), latest=100):
         self.history, self.latest = list(history), latest
-        self.chat = SimpleNamespace(id=CHAT_ID, title="Чат")
+        self.chat = SimpleNamespace(id=CHAT_ID, title="Чат", type="private_supergroup")
         self.asked_photos = []
         self.during_catch_up = []
 
     async def chats(self):
-        return [self.chat, SimpleNamespace(id=-1000000000099, title="Не выбран")]
+        return [self.chat, SimpleNamespace(id=-1000000000099, title="Не выбран",
+                                           type="public_channel")]
 
     def listen(self, chats, callback):
         self.listened, self.push = chats, callback
@@ -82,14 +83,23 @@ class FakeOutbox:
         return True
 
 
+def run_for(bot, state, ai=None, outbox=None):
+    return BotRun(bot, Pipeline(bot, state, ai or FakeAI(), retry_delays=()),
+                  outbox or FakeOutbox())
+
+
 def make(source=None, ai=None, state=None, **settings):
-    config = Config(chats=[CHAT_ID], **settings)
+    bot = BotConfig(id="b1", name="Бот", chats=[CHAT_ID], **settings)
     state = state or State()
     clock, source = Clock(), source or FakeSource()
-    ai, outbox = ai or FakeAI(), FakeOutbox()
-    live = Live(config, state, source, Pipeline(config, state, ai, retry_delays=()), outbox,
-                say=lambda text: None, chat_pause=0, clock=clock)
-    return live, source, outbox, clock
+    one = run_for(bot, state, ai)
+    live = Live(Config(bots=[bot]), state, source, [one], say=lambda text: None,
+                chat_pause=0, clock=clock)
+    return live, source, one.outbox, clock
+
+
+def bot_of(live):
+    return next(iter(live.bots.values())).config
 
 
 def run(coroutine):
@@ -263,12 +273,6 @@ def test_nothing_in_the_reader_can_send_or_mark_as_read():
         assert forbidden not in code
 
 
-def test_chat_numbers_are_checked():
-    assert parse_choice("3, 1 3", 5) == [1, 3]
-    with pytest.raises(ValueError):
-        parse_choice("9", 5)
-
-
 def test_qr_code_is_drawn():
     assert qr_text("tg://login?token=abc").count("\n") > 10
 
@@ -304,10 +308,10 @@ def test_chats_change_without_a_restart():
     run(live.start())
     source.push(order())
     settle(live, clock)
-    live.config.chats = []
+    bot_of(live).chats = []
     run(live.change_chats())
     assert source.listened == [] and live.state.last_id(10) is None
-    live.config.chats = [CHAT_ID]
+    bot_of(live).chats = [CHAT_ID]
     source.latest = 500
     run(live.change_chats())
     assert live.state.last_id(10) == 500  # starts afresh, no flood of old messages
@@ -336,3 +340,64 @@ def test_old_database_is_upgraded(tmp_path):
     assert state.is_duplicate("h", 150, 1000, "1/1")
     state.block("user1", "Имя")
     assert state.blocked()[0]["author_name"] == "Имя"
+
+
+def two_bots(state=None, source=None, first=None, second=None):
+    state, clock, source = state or State(), Clock(), source or FakeSource()
+    a = BotConfig(**{"id": "a", "name": "Первый", "chats": [CHAT_ID], **(first or {})})
+    b = BotConfig(**{"id": "b", "name": "Второй", "chats": [CHAT_ID], **(second or {})})
+    runs = [run_for(a, state), run_for(b, state)]
+    live = Live(Config(bots=[a, b]), state, source, runs, say=lambda text: None,
+                chat_pause=0, clock=clock)
+    return live, source, runs, clock
+
+
+def test_one_message_goes_to_every_bot_of_its_chat():
+    live, source, (a, b), clock = two_bots()
+    run(live.start())
+    source.push(order(has_media=True))
+    settle(live, clock)
+    assert a.outbox.cards == b.outbox.cards == [([101], [b"jpg"], False)]
+    assert len(source.asked_photos) == 1  # downloaded once for both
+    assert {row["bot_id"] for row in live.state.recent(10)} == {"a", "b"}
+    assert live.state.counts(bot_id="a")["sent"] == 1
+
+
+def test_bot_hears_only_its_own_chats():
+    live, source, (a, b), clock = two_bots(second={"chats": [-1000000000099]})
+    run(live.start())
+    assert {c.id for c in source.listened} == {CHAT_ID, -1000000000099}
+    source.push(order())
+    settle(live, clock)
+    assert len(a.outbox.cards) == 1 and b.outbox.cards == []
+
+
+def test_missed_messages_follow_each_bots_setting():
+    state = State()
+    state.set_last_id(10, 100)
+    live, source, (a, b), clock = two_bots(state, FakeSource(history=[order()]),
+                                           second={"catch_up": False})
+    run(live.start())
+    settle(live, clock)
+    assert len(a.outbox.cards) == 1 and b.outbox.cards == []
+
+
+def test_duplicates_are_counted_per_bot():
+    live, source, (a, b), clock = two_bots()
+    run(live.start())
+    post = ORDER + ", центр города, бюджет обсудим при встрече"
+    source.push(order(101, post))
+    settle(live, clock)
+    source.push(order(102, post, author="user2"))  # the same post again
+    settle(live, clock)
+    assert len(a.outbox.cards) == len(b.outbox.cards) == 1
+
+
+def test_waiting_message_of_a_switched_off_bot_is_kept():
+    state = State()
+    state.add_retry('{"missed": false, "group": "[]"}', 0, None, "gone")
+    live, source, _, clock = make(state=state)
+    run(live.start())
+    settle(live, clock)
+    row = state.db.execute("SELECT * FROM retries").fetchone()
+    assert row["next_try"] > NOW

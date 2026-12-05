@@ -1,7 +1,7 @@
 import pytest
 
 from helpers import group
-from parser_core.config import Config, load_config, save_config
+from parser_core.config import BotConfig, Config, load_config, save_config
 from parser_core.filters import Filters
 from parser_core.state import State
 
@@ -11,7 +11,7 @@ LONG = "Нужен мастер положить плитку в ванной и
 
 @pytest.fixture
 def filters():
-    return Filters(Config(keywords_enabled=True), State())
+    return Filters(BotConfig(keywords_enabled=True), State())
 
 
 def reason(filters, g):
@@ -52,7 +52,7 @@ def test_ads_are_cut(filters, text):
 def test_no_keywords_and_the_off_switch(filters):
     text = "Всем доброе утро, как ваши дела?"
     assert reason(filters, group(text)) == "no_keywords"
-    off = Filters(Config(keywords_enabled=False), State())
+    off = Filters(BotConfig(keywords_enabled=False), State())
     assert reason(off, group(text)) is None
 
 
@@ -84,24 +84,41 @@ def test_blacklist(filters):
 
 def test_config_roundtrip_and_typos(tmp_path):
     path = tmp_path / "config.json"
-    save_config(Config(min_length=7), path)
-    assert load_config(path).min_length == 7
+    save_config(Config(api_id=3, bots=[BotConfig(name="А", min_length=7)]), path)
+    loaded = load_config(path)
+    assert loaded.api_id == 3 and loaded.bots[0].min_length == 7 and not loaded.migrated
     path.write_text('{"min_lenght": 5}')
     with pytest.raises(ValueError, match="min_lenght"):
         load_config(path)
 
 
+def test_one_bot_settings_become_the_first_bot(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"api_id": 3, "chats": [-1005], "bot_chat_id": 7, "min_length": 4,'
+                    ' "prices": {}}')
+    config = load_config(path)
+    assert config.migrated and config.api_id == 3
+    [bot] = config.bots
+    assert (bot.chats, bot.bot_chat_id, bot.min_length) == ([-1005], 7, 4)
+
+
+def test_switched_off_filters_let_messages_through():
+    off = Filters(BotConfig(short_check=False, ad_check=False), State())
+    assert reason(off, group("ремонт")) is None
+    assert reason(off, group("Предлагаем ремонт квартир под ключ, скидки!")) is None
+
+
 @pytest.mark.parametrize("text", ["Нужно зашпаклевать стену, жду цену в лс",
                                   "надо перекрасить фасад", "потрібно відшліфувати підлогу"])
 def test_keywords_are_found_after_verb_prefixes(text):
-    assert Filters(Config(keywords_enabled=True), State()).has_keywords(text)
+    assert Filters(BotConfig(keywords_enabled=True), State()).has_keywords(text)
 
 
 def test_ignored_words_and_phrases():
-    filters = Filters(Config(stop_words=["няня", "ищу работу", "кот"]), State())
+    filters = Filters(BotConfig(stop_words=["няня", "ищу работу", "кот"]), State())
     assert reason(filters, group("Нужна НЯНЯ на вечер")) == "stop_word"
     assert reason(filters, group("Ищу   работу сварщиком")) == "stop_word"
     assert reason(filters, group("Ищу мастера, есть работа на день")) is None
     assert reason(filters, group("Потерялся кот, помогите")) == "stop_word"
     assert reason(filters, group("Потёк котёл, нужен мастер")) is None
-    assert Filters(Config(), State()).stop_word("что угодно") == ""
+    assert Filters(BotConfig(), State()).stop_word("что угодно") == ""

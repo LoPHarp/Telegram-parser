@@ -3,7 +3,6 @@ import asyncio
 import logging
 
 from .bot import Bot, BotError, BotUnavailable
-from .delivery import Outbox
 from .state import State
 
 KINDS = {"no": "не заказ", "ad": "реклама"}
@@ -17,12 +16,17 @@ def _can_block(card) -> bool:
 
 
 class Buttons:
-    def __init__(self, bot: Bot, state: State, chat_id: int, outbox: Outbox | None = None,
+    """One per Telegram bot token: several of our bots may share a token.
+
+    chat_for(bot_id) tells which chat that bot's cards go to (None: not ours).
+    """
+
+    def __init__(self, bot: Bot, state: State, chat_for, outboxes=(),
                  on_mark=lambda card, kind: None, on_poll=lambda: None):
         self.bot = bot
         self.state = state
-        self.chat_id = chat_id
-        self.outbox = outbox
+        self.chat_for = chat_for
+        self.outboxes = list(outboxes)
         self.on_mark = on_mark
         self.on_poll = on_poll  # the bot answered
         self.offset = 0
@@ -31,8 +35,8 @@ class Buttons:
         """Runs until cancelled. Also retries cards that are still waiting."""
         while True:
             try:
-                if self.outbox:
-                    await self.outbox.flush()
+                for outbox in self.outboxes:
+                    await outbox.flush()
                 await self.poll()
                 self.on_poll()
             except BotUnavailable as e:
@@ -55,11 +59,14 @@ class Buttons:
     async def handle(self, update: dict) -> None:
         if not (query := update.get("callback_query")):
             return
-        # only presses from the chat the cards go to
-        if query.get("message", {}).get("chat", {}).get("id") != self.chat_id:
-            return
         kind, _, number = query.get("data", "").partition(":")
         card = self.state.card(int(number)) if kind in KINDS and number.isdigit() else None
+        # only presses from the chat this card's bot sends to
+        chat = query.get("message", {}).get("chat", {}).get("id")
+        if card and (chat is None or chat != self.chat_for(card["bot_id"])):
+            return
+        if not card and chat is None:
+            return
         blocked = False
         if card:
             self.state.mark(card["id"], kind)

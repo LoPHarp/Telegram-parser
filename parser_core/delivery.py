@@ -14,18 +14,21 @@ log = logging.getLogger(__name__)
 
 
 class Outbox:
-    def __init__(self, bot: Bot, state: State, chat_id: int, max_photos: int = 5):
+    def __init__(self, bot: Bot, state: State, chat_id: int, max_photos: int = 5,
+                 bot_id: str = ""):
         self.bot = bot
         self.state = state
         self.chat_id = chat_id
         self.max_photos = max_photos
+        self.bot_id = bot_id  # whose cards these are
         self._lock = asyncio.Lock()  # a retry must not send a card that is on its way
 
     async def deliver(self, group: Group, title: str, photos: Sequence[bytes] = (),
                       missed: bool = False, mark: str = "") -> bool:
         """Saves the card first, so it survives a lost connection. True if it went out."""
         async with self._lock:
-            card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)))
+            card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)),
+                                          self.bot_id)
             if mark:
                 self.state.mark(card_id, mark)
             self.state.commit()
@@ -35,7 +38,7 @@ class Outbox:
         """Retries unsent cards, oldest first. Their photos are not kept."""
         sent = 0
         async with self._lock:
-            for card_id in self.state.unsent_cards():
+            for card_id in self.state.unsent_cards(self.bot_id):
                 try:
                     if not await self._send(card_id, ()):
                         break  # no connection: the others would fail too

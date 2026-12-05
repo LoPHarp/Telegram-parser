@@ -1,4 +1,4 @@
-"""The list of the account's chats with switches: used by the wizard and the Chats screen."""
+"""The account's chats with switches for one bot: used by the wizard and the bot's screen."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
@@ -12,6 +12,7 @@ class ChatList(QWidget):
     def __init__(self, core):
         super().__init__()
         self.core = core
+        self.bot_id = ""  # whose chats are switched
         self.rows: list[tuple[str, ToggleRow]] = []
         self._on: set[int] = set()
         box = QVBoxLayout(self)
@@ -43,7 +44,7 @@ class ChatList(QWidget):
     def load(self) -> None:
         self._say("Загружаю список чатов…")
         self.again.setEnabled(False)
-        self.core.ask(self, "chats", done=self.show_chats, failed=self._failed)
+        self.core.ask(self, "chats", self.bot_id, done=self.show_chats, failed=self._failed)
 
     def _failed(self, text: str) -> None:
         self.again.setEnabled(True)
@@ -78,7 +79,7 @@ class ChatList(QWidget):
 
         (self._on.add if on else self._on.discard)(chat_id)
         self._counted()
-        self.core.ask(self, "set_chat", chat_id, on, failed=undo)
+        self.core.ask(self, "set_chat", self.bot_id, chat_id, on, failed=undo)
 
     def _counted(self) -> None:
         number = len(self._on)

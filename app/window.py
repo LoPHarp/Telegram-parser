@@ -1,7 +1,6 @@
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -12,16 +11,24 @@ from PySide6.QtWidgets import (
 )
 
 from . import icons, system, theme
-from .pages.chats import ChatsPage
-from .pages.home import STATUSES, HomePage
-from .pages.journal import JournalPage
+from .pages.bot import BotPage, NewBotPage
+from .pages.home import HomePage
 from .pages.settings import SettingsPage
-from .pages.words import WordsPage
-from .widgets import NavButton, label
+from .widgets import Dot, button, label
 from .wizard import Wizard
 
 NAME = "Telegram парсер"
-VERSION = "1.0"
+VERSION = "2.0"
+
+# status: (text at the top, colour); {account} is the reading account's name
+STATUSES = {
+    "working": ("Подключено: {account}", theme.GREEN),
+    "idle": ("Ни одна схема не работает", theme.FAINT),
+    "connecting": ("Подключаюсь к Telegram…", theme.YELLOW),
+    "offline": ("Нет связи с Telegram", theme.RED),
+    "login_lost": ("Вход в Telegram слетел: войдите заново", theme.RED),
+    "setup": ("Настройка не закончена", theme.YELLOW),
+}
 
 
 class Window(QWidget):
@@ -41,21 +48,22 @@ class Window(QWidget):
         self._awake = True
 
         self.home = HomePage(core)
-        self.chats = ChatsPage(core)
-        self.journal = JournalPage(core)
-        self.words = WordsPage(core)
+        self.new_bot = NewBotPage(core)
+        self.bot = BotPage(core)
         self.settings = SettingsPage(core, autostart)
-        self.pages = [("Главная", "home", self.home), ("Чаты", "chats", self.chats),
-                      ("Журнал", "journal", self.journal), ("Слова", "words", self.words),
-                      ("Настройки", "settings", self.settings)]
         self.stack = QStackedWidget()
-        self.nav = QButtonGroup(self)
+        for page in (self.home, self.new_bot, self.bot, self.settings):
+            self.stack.addWidget(page)
         self.main = QWidget()
-        line = QHBoxLayout(self.main)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(0)
-        line.addWidget(self._side())
-        line.addWidget(self.stack, 1)
+        column = QVBoxLayout(self.main)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._header())
+        self.problem = label("", "warn", wrap=True)
+        self.problem.setContentsMargins(36, 12, 36, 0)
+        self.problem.hide()
+        column.addWidget(self.problem)
+        column.addWidget(self.stack, 1)
 
         self.wizard = Wizard(core, autostart)
         self.root = QStackedWidget()
@@ -65,42 +73,40 @@ class Window(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.root)
 
-        self.home.action.connect(self._action)
-        self.home.open_orders.connect(self._open_orders)
+        self.home.open_bot.connect(lambda bot_id: self.open_bot(bot_id))
+        self.home.add_bot.connect(lambda: self._go(self.new_bot))
+        self.new_bot.back.connect(self.open_home)
+        self.new_bot.created.connect(self._bot_created)
+        self.bot.back.connect(self.open_home)
+        self.settings.back.connect(self.open_home)
         self.wizard.finished.connect(self._wizard_finished)
         self.settings.keep_awake.connect(self._set_awake)
         core.event.connect(self._event)
         self._fit_screen()
 
-    def _side(self) -> QWidget:
-        side = QWidget()
-        side.setObjectName("side")
-        side.setAttribute(Qt.WA_StyledBackground)
-        side.setFixedWidth(250)
-        box = QVBoxLayout(side)
-        box.setContentsMargins(10, 28, 10, 18)
-        box.setSpacing(6)
-        head = QHBoxLayout()
-        head.setContentsMargins(10, 0, 0, 0)
-        head.setSpacing(14)
+    def _header(self) -> QWidget:
+        header = QWidget()
+        header.setObjectName("header")
+        header.setAttribute(Qt.WA_StyledBackground)
+        line = QHBoxLayout(header)
+        line.setContentsMargins(20, 10, 14, 10)
+        line.setSpacing(10)
         brand = QLabel()
-        brand.setPixmap(icons.pixmap("brand", 38, theme.BRONZE))
-        head.addWidget(brand)
-        head.addWidget(label(NAME, "brand"))
-        head.addStretch()
-        box.addLayout(head)
-        box.addSpacing(26)
-        for number, (title, icon, page) in enumerate(self.pages):
-            item = NavButton(title, icon)
-            item.clicked.connect(lambda _=False, n=number: self.open(n))
-            self.nav.addButton(item, number)
-            box.addWidget(item)
-            self.stack.addWidget(page)
-        box.addStretch()
-        version = label(f"Версия {VERSION}", "faint")
-        version.setAlignment(Qt.AlignCenter)
-        box.addWidget(version)
-        return side
+        brand.setPixmap(icons.pixmap("brand", 30, theme.BRONZE))
+        line.addWidget(brand)
+        line.addWidget(label(NAME, "brand"))
+        line.addStretch()
+        self.dot = Dot(26)
+        self.state = button("", "link", self._state_clicked)
+        self.state.setToolTip("Состояние подключения")
+        self.gear = button("", "icon", self.open_settings, "settings")
+        self.gear.setIconSize(QSize(24, 24))
+        self.gear.setToolTip("Общие настройки")
+        self.gear.setAccessibleName("Общие настройки")
+        line.addWidget(self.dot)
+        line.addWidget(self.state)
+        line.addWidget(self.gear)
+        return header
 
     def _fit_screen(self) -> None:
         free = self.screen().availableGeometry()
@@ -113,76 +119,89 @@ class Window(QWidget):
         """The wizard opens by itself only while something is not connected."""
         def decide(ready: dict) -> None:
             if all(ready.values()):
-                self.open(0)
+                self.open_home()
             else:
                 self._open_wizard(ready)
                 self.bring()
 
         self.core.ask(self, "setup_state", done=decide)
         self.core.ask(self, "settings", done=lambda data: self._set_awake(data["keep_awake"]))
+        self._refresh_status()
 
-    def open(self, number: int) -> None:
+    def _go(self, page: QWidget) -> None:
         self.root.setCurrentWidget(self.main)
-        before, page = self.stack.currentWidget(), self.pages[number][2]
+        before = self.stack.currentWidget()
         if before is self.settings and page is not self.settings:
             self.settings.on_hide()
-        self.nav.button(number).setChecked(True)
+        if before is self.bot:
+            self.bot.leave()
         self.stack.setCurrentWidget(page)
-        page.on_show()
+        if page is not self.bot:  # the bot's page waits to be told which bot
+            page.on_show()
 
-    def _open_orders(self) -> None:
-        self.open(2)
-        self.journal.open("orders")
+    def open_home(self) -> None:
+        self._go(self.home)
+
+    def open_bot(self, bot_id: str, section: int = 0) -> None:
+        self._go(self.bot)
+        self.bot.show_bot(bot_id, section)
+
+    def open_settings(self, section: str = "") -> None:
+        self._go(self.settings)
+        if section:
+            self.settings.open(section)
+
+    def _bot_created(self, bot_id: str) -> None:
+        """A new scheme goes straight to connecting its Telegram bot."""
+        self.open_bot(bot_id, 3)
+        self.bot.settings.start_connecting()
+
+    def _state_clicked(self) -> None:
+        if self.status == "login_lost":
+            self.open_settings("account")
+            self.settings._start_step("account")
+        elif self.status == "setup":
+            self.core.ask(self, "setup_state", done=self._open_wizard)
+        else:
+            self.open_settings()
 
     def _open_wizard(self, ready: dict) -> None:
         self.root.setCurrentWidget(self.wizard)
         self.wizard.begin(ready)
 
     def _wizard_finished(self) -> None:
-        self.open(0)
+        self.open_home()
         self.core.ask(self, "settings", done=lambda data: self._set_awake(data["keep_awake"]))
 
-    def _action(self, name: str) -> None:
-        if name in ("pause", "resume"):
-            self.core.ask(self, "set_paused", name == "pause")
-        elif name == "login":
-            self.open(4)
-            self.settings.open("account")
-            self.settings._start_step("account")
-        else:
-            self.core.ask(self, "setup_state", done=self._finish_setup)
-
-    def _finish_setup(self, ready: dict) -> None:
-        if [name for name, ok in ready.items() if not ok] == ["chats"]:
-            self.open(1)
-        else:
-            self._open_wizard(ready)
-
     def _event(self, kind: str, data) -> None:
-        if kind == "status":
-            self.core.ask(self, "home", done=self._show_status)
+        if kind in ("status", "bots"):
+            self._refresh_status()
         if self.root.currentWidget() is self.wizard:
             self.wizard.on_event(kind, data)
         else:
             self.stack.currentWidget().on_event(kind, data)
 
+    def _refresh_status(self) -> None:
+        self.core.ask(self, "home", done=self._show_status)
+
     def _show_status(self, data: dict) -> None:
         self.status = data["status"]
+        text, color = STATUSES[self.status]
+        self.state.setText(text.format(account=data["account"] or "аккаунт Telegram"))
+        self.dot.set_color(theme.YELLOW if data["problem"] and color == theme.GREEN else color)
+        self.problem.setText(data["problem"])
+        self.problem.setVisible(bool(data["problem"]))
         self._apply_awake()
-        if not self.tray:
-            return
-        title, color, _, action = STATUSES[self.status]
-        self.tray.setIcon(icons.app_icon(theme.YELLOW if data["problem"] else color))
-        self.tray.setToolTip(f"{NAME}: {title.lower()}")
-        self.pause_item.setText("Продолжить" if action == "resume" else "Пауза")
-        self.pause_item.setEnabled(action in ("pause", "resume"))
+        if self.tray:
+            self.tray.setIcon(icons.app_icon(theme.YELLOW if data["problem"] else color))
+            self.tray.setToolTip(f"{NAME}: {self.state.text().lower()}")
 
     def _set_awake(self, on: bool) -> None:
         self._awake = on
         self._apply_awake()
 
     def _apply_awake(self) -> None:
-        system.keep_awake(self._awake and self.status not in ("paused", "setup"))
+        system.keep_awake(self._awake and self.status not in ("idle", "setup"))
 
     # --- the tray ---
 
@@ -193,8 +212,6 @@ class Window(QWidget):
         self.tray.setToolTip(NAME)
         menu = QMenu(self)
         menu.addAction("Открыть", self.bring)
-        self.pause_item = menu.addAction("Пауза", lambda: self.core.ask(
-            self, "set_paused", self.status != "paused"))
         menu.addSeparator()
         menu.addAction("Выйти", self.quit.emit)
         self.tray.setContextMenu(menu)

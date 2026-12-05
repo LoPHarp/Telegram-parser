@@ -1,11 +1,11 @@
 """Everything the window needs: runs the core and answers simple questions.
 
 All methods run in the core's event loop. `emit(kind, data)` tells the window what happened.
+One Telegram account reads the chats of all bots; each bot has its own funnel, card
+destination and journal.
 """
 import asyncio
-import datetime
 import logging
-import time
 from pathlib import Path
 
 import anthropic
@@ -20,13 +20,16 @@ from .config import (
     KEYRING_API_KEY,
     KEYRING_BOT_TOKEN,
     KEYRING_SESSION,
+    BotConfig,
     Secrets,
     load_config,
+    save_bots,
+    save_config,
     update_config,
 )
 from .delivery import Outbox
 from .export import export
-from .live import Live, LoginLost, NoChats, _bare
+from .live import BotRun, Live, LoginLost, NoChats, _bare
 from .models import Group
 from .pipeline import REASONS, Pipeline
 from .state import State
@@ -37,9 +40,12 @@ CONNECT_PATIENCE = 10  # seconds before "connecting" becomes "no connection"
 RETRY_PAUSE = 15
 EXPORT_PAUSE = 300
 
-
-NO_CREW_NOTE = ("Опишите в настройках, какие заказы вам нужны. "
-                "Пока присылаются все, где кто-то ищет исполнителя.")
+# settings of a bot that the window may change
+BOT_SETTINGS = {
+    "name", "active", "catch_up", "catch_up_hours", "short_check", "min_length",
+    "duplicate_check", "ad_check", "keywords_enabled", "keywords", "stop_words",
+    "crew_description",
+}
 
 
 class UserError(Exception):
@@ -55,7 +61,7 @@ def explain_ai(error: AIConfigError) -> str:
     if "credit" in text or "billing" in text or error.code == 402:
         return "На счёте Anthropic закончились деньги. Заказы подождут пополнения."
     if error.code in (401, 403):
-        return "Ключ Anthropic не подходит. Проверьте его в настройках."
+        return "Ключ Anthropic не подходит. Проверьте его в общих настройках."
     return "Anthropic не принимает запросы. Заказы подождут, программа повторит сама."
 
 
@@ -72,21 +78,22 @@ class Engine:
         self.bot_factory = bot_factory
         self.ai_factory = ai_factory
         self.source_factory = source_factory
-        self.status = "connecting"  # connecting, working, paused, offline, login_lost, setup
-        self.problems: dict[str, str] = {}
+        self.status = "connecting"  # connecting, working, idle, offline, login_lost, setup
+        self.problems: dict[str, str] = {}  # "ai", "chats", "bot:<id>"
         self.last_message: int | None = None
-        self.paused = False
-        self.account_name = ""
         self.live: Live | None = None
-        self.outbox: Outbox | None = None  # one for the whole life of the engine
+        self.outboxes: dict[str, Outbox] = {}  # by bot id, for the whole life of the engine
         self.state: State | None = None
         self._wake = asyncio.Event()
         self._reader: asyncio.Task | None = None
-        self._buttons: asyncio.Task | None = None
+        self._buttons: list[asyncio.Task] = []
         self._setup: asyncio.Task | None = None  # QR login or bot connection in progress
         self._password: asyncio.Future | None = None
         self._bot_setup: Bot | None = None
+        self._setup_bot_id = ""
         self._new_token = ""
+        self._new_username = ""
+        self._chat_titles: dict[int, str] = {}  # chats that wrote to the bot being connected
         self._quitting = False
         self.export_folder = db_path.parent / "journal"
         self._exporter: asyncio.Task | None = None
@@ -97,21 +104,34 @@ class Engine:
 
     async def open(self) -> None:
         self.state = State(self.db_path, keep_payload=True)
-        self.outbox = Outbox(None, self.state, 0, self.config.max_photos)
-        self._connect_outbox()
+        if self.config.migrated:
+            self._migrate()
+        for bot in self.config.bots:
+            self._connect_outbox(bot)
         self._restart_buttons()
         self._reader = asyncio.create_task(self._read_forever())
         self._exporter = asyncio.create_task(self._export_forever())
+
+    def _migrate(self) -> None:
+        """The one-bot version becomes its first bot: token, journal and cards move to it."""
+        bot = self.config.bots[0]
+        if token := self.secrets.get(KEYRING_BOT_TOKEN):
+            self.secrets.set(bot.token_key, token)
+        self.state.adopt(bot.id)
+        self.state.commit()
+        save_config(self.config, self.config_path)
+        self.config.migrated = False
 
     async def close(self) -> None:
         self._quitting = True
         if self.live:
             self.live.stopping = True  # let the message in work finish
             await asyncio.wait([self._reader], timeout=4)
-        for task in (self._setup, self._reader, self._buttons, self._exporter):
+        for task in (self._setup, self._reader, self._exporter, *self._buttons):
             await _cancel(task)
         await self._export()
-        for bot in (self._bot_setup, self.outbox.bot):
+        bots = {id(o.bot): o.bot for o in self.outboxes.values() if o.bot}
+        for bot in (self._bot_setup, *bots.values()):
             if bot:
                 await bot.close()
         self.state.close()
@@ -129,16 +149,139 @@ class Engine:
             self.problems[name] = text
         self.emit("status")
 
+    # --- bots ---
+
+    def _bot(self, bot_id: str) -> BotConfig:
+        bot = self.config.bot(bot_id)
+        if bot is None:
+            raise UserError("Этой схемы уже нет.")
+        return bot
+
+    def _has_destination(self, bot: BotConfig) -> bool:
+        return bot.bot_chat_id is not None and bool(self.secrets.get(bot.token_key))
+
+    def _runnable(self, bot: BotConfig) -> bool:
+        return bot.active and bool(bot.chats) and self._has_destination(bot)
+
+    def _save_bots(self) -> None:
+        save_bots(self.config, self.config_path)
+
+    async def add_bot(self, name: str) -> str:
+        name = " ".join(name.split())
+        if not name:
+            raise UserError("Напишите название схемы.")
+        bot = BotConfig(name=name[:60])
+        self.config.bots.append(bot)
+        self._save_bots()
+        self._connect_outbox(bot)
+        self.emit("bots")
+        return bot.id
+
+    async def delete_bot(self, bot_id: str) -> None:
+        bot = self._bot(bot_id)
+        self.config.bots.remove(bot)
+        self._save_bots()
+        self._drop_secret(bot.token_key)
+        self.state.forget_bot(bot_id)
+        self.state.commit()
+        outbox = self.outboxes.pop(bot_id, None)
+        self._set_problem(f"bot:{bot_id}", None)
+        self._restart_buttons()
+        await self._restart_reading()
+        if outbox and outbox.bot and all(o.bot is not outbox.bot for o in self.outboxes.values()):
+            await outbox.bot.close()
+        self.emit("bots")
+
+    async def bot(self, bot_id: str) -> dict:
+        b = self._bot(bot_id)
+        return {
+            "id": b.id, "name": b.name, "active": b.active, "chats": len(b.chats),
+            "catch_up": b.catch_up, "catch_up_hours": b.catch_up_hours,
+            "short_check": b.short_check, "min_length": b.min_length,
+            "duplicate_check": b.duplicate_check, "ad_check": b.ad_check,
+            "keywords_enabled": b.keywords_enabled, "keywords": list(b.keywords),
+            "stop_words": list(b.stop_words), "crew_description": b.crew_description,
+            "has_bot": self._has_destination(b), "destination": self._describe(b),
+            "sent": self.state.counts(bot_id=b.id)["sent"],
+        }
+
+    def _describe(self, bot: BotConfig) -> str:
+        """Which Telegram bot and chat a scheme sends to, in words."""
+        if not self._has_destination(bot):
+            return ""
+        who = f"@{bot.bot_username}" if bot.bot_username else "бот Telegram"
+        return f"{who}, чат «{bot.bot_chat_title}»" if bot.bot_chat_title else who
+
+    async def destinations(self, bot_id: str) -> list[dict]:
+        """Telegram bots of the other schemes that this one can use too."""
+        mine = self._bot(bot_id)
+        seen, found = set(), []
+        token = self.secrets.get(mine.token_key) if self._has_destination(mine) else None
+        for other in self.config.bots:
+            if other.id == bot_id or not self._has_destination(other):
+                continue
+            place = (self.secrets.get(other.token_key), other.bot_chat_id)
+            if place in seen or place == (token, mine.bot_chat_id):
+                continue
+            seen.add(place)
+            found.append({"id": other.id, "text": f"{self._describe(other)} (как в «{other.name}»)"})
+        return found
+
+    async def use_destination(self, bot_id: str, from_id: str) -> None:
+        """This scheme sends its cards with the same Telegram bot to the same chat."""
+        bot, source = self._bot(bot_id), self._bot(from_id)
+        if not self._has_destination(source):
+            raise UserError("У той схемы бот не подключён.")
+        was_runnable = self._runnable(bot)
+        self.secrets.set(bot.token_key, self.secrets.get(source.token_key))
+        bot.bot_chat_id = source.bot_chat_id
+        bot.bot_username, bot.bot_chat_title = source.bot_username, source.bot_chat_title
+        self._save_bots()
+        old = self.outboxes[bot.id].bot
+        self.outboxes[bot.id].bot = None
+        self._connect_outbox(bot)
+        self._set_problem(f"bot:{bot.id}", None)
+        self._restart_buttons()
+        if self._runnable(bot) != was_runnable:
+            await self._restart_reading()
+        self.emit("bots")
+        if old and all(o.bot is not old for o in self.outboxes.values()):
+            await old.close()
+
+    async def update_bot(self, bot_id: str, values: dict) -> None:
+        """Saves a bot's settings; they work from the next message on."""
+        bot = self._bot(bot_id)
+        if unknown := set(values) - BOT_SETTINGS:
+            raise ValueError(f"not a bot setting: {', '.join(sorted(unknown))}")
+        if "name" in values:
+            values["name"] = " ".join(str(values["name"]).split())[:60]
+            if not values["name"]:
+                raise UserError("Название не может быть пустым.")
+        before = bot.active
+        for name, value in values.items():
+            setattr(bot, name, value)
+        self._save_bots()
+        if self.live and (run := self.live.bots.get(bot_id)) and {
+                "keywords", "stop_words"} & set(values):
+            run.pipeline.filters.reload()
+        if bot.active != before:
+            await self._restart_reading()
+        self.emit("bots")
+
     # --- reading ---
+
+    def _basics_ready(self) -> bool:
+        return bool(self.config.api_id and self.config.api_hash
+                    and self.secrets.get(KEYRING_SESSION) and self.secrets.get(KEYRING_API_KEY))
 
     async def _read_forever(self) -> None:
         while not self._quitting:
             self._wake.clear()
             wait: float | None = None  # seconds before the next try; None = until woken
-            if not self._ready():
+            if not self._basics_ready():
                 self._set_status("setup")
-            elif self.paused:
-                self._set_status("paused")
+            elif not any(self._runnable(b) for b in self.config.bots):
+                self._set_status("idle")
             else:
                 try:
                     await self._read_once()
@@ -163,25 +306,23 @@ class Engine:
                 except asyncio.TimeoutError:
                     pass
 
-    def _ready(self) -> bool:
-        return bool(self.config.api_id and self.config.api_hash and self.config.chats
-                    and self.config.bot_chat_id is not None
-                    and all(self.secrets.get(name) for name in
-                            (KEYRING_SESSION, KEYRING_BOT_TOKEN, KEYRING_API_KEY)))
-
     async def _read_once(self) -> None:
         self._set_status("connecting")
         client = self.client_factory(self.config, self.secrets.get(KEYRING_SESSION))
-        ai = self.ai_factory(self.config, self.secrets.get(KEYRING_API_KEY))
-        ai.on_cost = self._spent
+        key = self.secrets.get(KEYRING_API_KEY)
+        runs = [BotRun(b, Pipeline(b, self.state, self.ai_factory(b, key)), self.outboxes[b.id])
+                for b in self.config.bots if self._runnable(b)]
         try:
             await self._connect(client)
             source = self.source_factory(client)
             if not await source.logged_in():
                 raise LoginLost("login lost")
-            self.account_name = await source.account_name()
-            self.live = Live(self.config, self.state, source,
-                             Pipeline(self.config, self.state, ai), self.outbox,
+            name = await source.account_name()
+            if name != self.config.account_name:
+                self.config.account_name = name
+                update_config(self.config_path, account_name=name)
+                self.emit("status")
+            self.live = Live(self.config, self.state, source, runs,
                              say=lambda text: None, on_event=self._on_live_event)
             await self.live.run()
         finally:
@@ -201,16 +342,15 @@ class Engine:
     def _on_live_event(self, kind: str, data=None) -> None:
         if kind == "online":
             self._set_problem("chats", None)
-            if not self.paused:
-                self._set_status("working")
+            self._set_status("working")
         elif kind == "offline":
-            if not self.paused:
-                self._set_status("offline")
+            self._set_status("offline")
         elif kind == "message":
             self.last_message = max(self.last_message or 0, data)
             self.emit("message")
         elif kind == "decision":
-            if data == "pending_ai" and "ai" not in self.problems:
+            _, reason = data
+            if reason == "pending_ai" and "ai" not in self.problems:
                 self._set_problem("ai", "Проверка сообщений временно недоступна. "
                                         "Программа повторит сама.")
             self._journal_changed()
@@ -218,58 +358,68 @@ class Engine:
             self._set_problem(data, None)
         elif kind == "problem":
             name, error = data
-            self._set_problem(name, explain_ai(error) if name == "ai" else
-                              "Бот не смог прислать заказ. Проверьте, куда слать, в настройках.")
-
-    def _spent(self, stage: str, dollars: float) -> None:
-        self.state.add_usage(datetime.date.today().isoformat(), stage, dollars)
+            if name == "ai":
+                self._set_problem("ai", explain_ai(error))
+            else:
+                bot_id, _ = error
+                self._set_problem(f"bot:{bot_id}", "Бот не смог прислать заказ. "
+                                                   "Подключите его заново в настройках схемы.")
 
     async def _restart_reading(self) -> None:
         """Lets the message in work finish; the loop then starts again with new settings."""
         if self.live:
             self.live.stopping = True
-        else:
+        elif self._reader:
             self._reader.cancel()
             await asyncio.wait([self._reader])
             self._reader = asyncio.create_task(self._read_forever())
         self._wake.set()
 
-    async def set_paused(self, paused: bool) -> None:
-        self.paused = paused
-        if paused:
-            self._set_status("paused")
-            await self._restart_reading()
-        else:
-            self._wake.set()
+    # --- cards and the buttons under them ---
 
-    # --- buttons under the cards ---
-
-    def _bot_ready(self) -> bool:
-        return bool(self.secrets.get(KEYRING_BOT_TOKEN)) and self.config.bot_chat_id is not None
-
-    def _connect_outbox(self) -> None:
-        if self._bot_ready():
-            self.outbox.bot = self.bot_factory(self.secrets.get(KEYRING_BOT_TOKEN))
-            self.outbox.chat_id = self.config.bot_chat_id
+    def _connect_outbox(self, bot: BotConfig) -> None:
+        outbox = self.outboxes.get(bot.id)
+        if outbox is None:
+            outbox = self.outboxes[bot.id] = Outbox(None, self.state, 0, bot.max_photos, bot.id)
+        if self._has_destination(bot):
+            token = self.secrets.get(bot.token_key)
+            # bots that share a token share the connection
+            same = next((o.bot for i, o in self.outboxes.items() if i != bot.id and o.bot
+                         and self.secrets.get(self._bot(i).token_key) == token), None)
+            outbox.bot = same or self.bot_factory(token)
+            outbox.chat_id = bot.bot_chat_id
 
     def _restart_buttons(self) -> None:
-        self._buttons = asyncio.create_task(self._buttons_forever())
+        for task in self._buttons:
+            task.cancel()
+        by_token: dict[str, list[BotConfig]] = {}
+        for bot in self.config.bots:
+            if self._has_destination(bot):
+                by_token.setdefault(self.secrets.get(bot.token_key), []).append(bot)
+        self._buttons = [asyncio.create_task(self._buttons_forever(bots))
+                         for bots in by_token.values()]
 
-    async def _buttons_forever(self) -> None:
-        if not self._bot_ready():
-            return
-        buttons = Buttons(self.outbox.bot, self.state, self.config.bot_chat_id, self.outbox,
+    async def _buttons_forever(self, bots: list[BotConfig]) -> None:
+        outboxes = [self.outboxes[b.id] for b in bots]
+        ids = {b.id for b in bots}
+
+        def chat_for(bot_id: str) -> int | None:
+            bot = self.config.bot(bot_id)
+            return bot.bot_chat_id if bot and bot_id in ids else None
+
+        def problem(text: str | None) -> None:
+            for bot in bots:
+                self._set_problem(f"bot:{bot.id}", text)
+
+        buttons = Buttons(outboxes[0].bot, self.state, chat_for, outboxes,
                           on_mark=lambda card, kind: self._journal_changed(),
-                          on_poll=lambda: self._set_problem("bot", None))
+                          on_poll=lambda: problem(None))
         while True:
             try:
                 await buttons.listen()
             except BotError as e:
-                if e.code == 409:
-                    text = "Этим ботом пользуется другая запущенная программа."
-                else:
-                    text = "Бот не работает. Проверьте его в настройках."
-                self._set_problem("bot", text)
+                problem("Этим ботом пользуется другая запущенная программа." if e.code == 409
+                        else "Бот не работает. Подключите его заново в настройках схемы.")
             except Exception:
                 log.exception("buttons stopped, will be restarted")
             await asyncio.sleep(RETRY_PAUSE)
@@ -277,34 +427,45 @@ class Engine:
     # --- what the window shows ---
 
     async def home(self) -> dict:
-        midnight = datetime.datetime.combine(datetime.date.today(), datetime.time())
-        return {
-            "status": self.status,
-            "problem": next(iter(self.problems.values()), "") or (
-                "" if self.config.crew_description.strip() else NO_CREW_NOTE),
-            "last_message": self.last_message,
-            "counts": self.state.counts(int(midnight.timestamp())),
-            "orders": [_entry(row) for row in self.state.entries("orders", limit=3)],
-        }
+        bots = []
+        for b in self.config.bots:
+            if not self._has_destination(b):
+                problem = "Бот не подключён"
+            elif not b.chats:
+                problem = "Не выбраны чаты"
+            else:
+                problem = self.problems.get(f"bot:{b.id}", "")
+            bots.append({"id": b.id, "name": b.name, "active": b.active, "chats": len(b.chats),
+                         "sent": self.state.counts(bot_id=b.id)["sent"], "problem": problem,
+                         "working": self._runnable(b) and self.status == "working"
+                         and not problem})
+        general = [text for name, text in self.problems.items() if not name.startswith("bot:")]
+        return {"status": self.status, "account": self.config.account_name,
+                "problem": general[0] if general else "", "last_message": self.last_message,
+                "bots": bots}
 
-    async def journal(self, kind: str = "all", before: int | None = None) -> list[dict]:
-        return [_entry(row) for row in self.state.entries(kind, before)]
+    async def journal(self, bot_id: str, kind: str = "all",
+                      before: int | None = None) -> list[dict]:
+        return [_entry(row) for row in self.state.entries(kind, before, bot_id=bot_id)]
 
     async def was_order(self, journal_id: int) -> bool:
         """Sends the card and remembers the example. False if it will be sent later."""
         row = self.state.entry(journal_id)
         if not row or row["corrected"] or not row["payload"]:
             raise UserError("Это сообщение слишком старое, карточку уже не сделать.")
-        if not self._bot_ready():
-            raise UserError("Сначала подключите бота в настройках.")
+        bot = self.config.bot(row["bot_id"])
+        if bot is None:
+            raise UserError("Этой схемы уже нет.")
+        if not self._has_destination(bot):
+            raise UserError("Сначала подключите бота в настройках схемы.")
         group = Group.unpack(row["payload"])
         title = " ".join(group.text.split())
         title = title[:57] + "…" if len(title) > 58 else title
         self.state.correct(journal_id)
         try:
-            sent = await self.outbox.deliver(group, title, mark="yes")
+            sent = await self.outboxes[bot.id].deliver(group, title, mark="yes")
         except BotError as e:
-            raise UserError("Бот не смог прислать заказ. Проверьте, куда слать.") from e
+            raise UserError("Бот не смог прислать заказ. Подключите его заново.") from e
         self._journal_changed()
         return sent
 
@@ -325,8 +486,9 @@ class Engine:
                 return True
             self._changed_since_export = False
             self.state.commit()
+            names = {b.id: b.name for b in self.config.bots}
             try:
-                await asyncio.to_thread(export, self.db_path, self.export_folder)
+                await asyncio.to_thread(export, self.db_path, self.export_folder, names)
                 return True
             except Exception:  # for example, a file is open in another program
                 log.exception("journal files were not written")
@@ -340,38 +502,32 @@ class Engine:
                             "закройте его.")
         return str(self.export_folder)
 
+    # --- general settings ---
+
     async def setup_state(self) -> dict:
         """What is already configured: the first-run wizard skips the finished steps."""
         return {
             "api": bool(self.config.api_id and self.config.api_hash),
             "login": bool(self.secrets.get(KEYRING_SESSION)),
-            "chats": bool(self.config.chats),
-            "bot": self._bot_ready(),
             "key": bool(self.secrets.get(KEYRING_API_KEY)),
+            "bot": bool(self.config.bots),
         }
 
     async def settings(self) -> dict:
-        c = self.config
-        spent = self.state.spending(datetime.date.today().strftime("%Y-%m"))
         return {
-            "catch_up": c.catch_up, "catch_up_hours": c.catch_up_hours,
-            "crew_description": c.crew_description, "keep_awake": c.keep_awake,
-            "keywords_enabled": c.keywords_enabled, "keywords": list(c.keywords),
-            "stop_words": list(c.stop_words),
+            "keep_awake": self.config.keep_awake, "account": self.config.account_name,
             "blacklist": [(r["author_id"], r["author_name"] or "Без имени")
                           for r in self.state.blocked()],
-            "account": self.account_name, "spent": spent,
             "has_key": bool(self.secrets.get(KEYRING_API_KEY)),
-            "has_bot": self._bot_ready(),
         }
 
     async def update(self, values: dict) -> None:
-        """Saves settings; they work from the next message on."""
+        """Saves general settings."""
+        if unknown := set(values) - {"keep_awake"}:
+            raise ValueError(f"not a general setting: {', '.join(sorted(unknown))}")
         update_config(self.config_path, **values)
         for name, value in values.items():
             setattr(self.config, name, value)
-        if self.live and {"keywords", "stop_words"} & set(values):
-            self.live.pipeline.filters.reload()
 
     async def unblock(self, author_id: str) -> None:
         self.state.unblock(author_id)
@@ -379,7 +535,8 @@ class Engine:
 
     # --- chats ---
 
-    async def chats(self) -> list[dict]:
+    async def chats(self, bot_id: str) -> list[dict]:
+        chosen = set(self._bot(bot_id).chats)
         if self.live and self.live.chats:
             found = await self.live.all_chats()
         else:
@@ -388,7 +545,7 @@ class Engine:
                 raise UserError("Сначала войдите в Telegram.")
             if self.status == "login_lost":
                 raise UserError("Вход в Telegram слетел. Войдите заново.")
-            if not self.paused and self._ready():
+            if self.status == "connecting":
                 raise UserError("Подключаюсь к Telegram, подождите немного.")
             client = self.client_factory(self.config, session)
             try:
@@ -401,22 +558,23 @@ class Engine:
                 raise UserError("Нет связи с Telegram. Проверьте интернет.") from e
             finally:
                 await client.disconnect()
-        chosen = set(self.config.chats)
         return [{"id": c.id, "title": c.title, "channel": c.type.endswith("channel"),
                  "on": c.id in chosen} for c in found]
 
-    async def set_chat(self, chat_id: int, on: bool) -> None:
-        chats = [c for c in self.config.chats if c != chat_id] + ([chat_id] if on else [])
-        await self.update({"chats": chats})
-        if self.live and self.live.chats and chats:
-            await self.live.change_chats()
-            return
-        if not on:
+    async def set_chat(self, bot_id: str, chat_id: int, on: bool) -> None:
+        bot = self._bot(bot_id)
+        was_runnable = self._runnable(bot)
+        bot.chats = [c for c in bot.chats if c != chat_id] + ([chat_id] if on else [])
+        self._save_bots()
+        self.emit("bots")
+        still_wanted = any(chat_id in b.chats for b in self.config.bots if self._runnable(b))
+        if not on and not still_wanted:
             self.state.forget_chat(_bare(chat_id))
             self.state.commit()
-        if self.live:  # nothing left to listen to, or it is still starting
-            self.live.stopping = True
-        self._wake.set()
+        if self._runnable(bot) != was_runnable:
+            await self._restart_reading()  # a bot starts or stops
+        elif self.live and self.live.chats and self.live.wanted():
+            await self.live.change_chats()
 
     # --- first-run steps ---
 
@@ -425,7 +583,8 @@ class Engine:
             number, text = check_api(api_id, api_hash)
         except ValueError as e:
             raise UserError(str(e)) from e
-        await self.update({"api_id": number, "api_hash": text.lower()})
+        self.config.api_id, self.config.api_hash = number, text.lower()
+        update_config(self.config_path, api_id=number, api_hash=text.lower())
 
     async def start_login(self) -> None:
         """Emits "qr" (url), "password" (was the last one wrong), "login_done", "login_failed"."""
@@ -466,15 +625,17 @@ class Engine:
         if self._password and not self._password.done():
             self._password.set_result(password)
 
-    async def check_bot(self, token: str | None) -> str:
-        """Checks a token (None: the saved one) and starts waiting for a message.
+    async def check_bot(self, bot_id: str, token: str | None) -> str:
+        """Checks a token (None: the bot's saved one) and starts waiting for a message.
 
         The token is saved with the chosen chat, so an unfinished change breaks nothing.
-        Returns the bot's name. Emits "bot_chat" ((chat id, name)) for every chat that writes.
+        Returns the Telegram bot's name. Emits "bot_chat" ((chat id, name)) for every chat
+        that writes.
         """
+        target = self._bot(bot_id)
         await self.cancel_setup()
         bot = None
-        token = token.strip() if token else self.secrets.get(KEYRING_BOT_TOKEN)
+        token = token.strip() if token else self.secrets.get(target.token_key)
         try:
             bot = self.bot_factory(token or "")
             username = await bot_username(bot)
@@ -486,8 +647,11 @@ class Engine:
         except BotUnavailable as e:
             await bot.close()
             raise UserError("Нет связи с Telegram. Проверьте интернет.") from e
-        self._new_token = token
-        await _cancel(self._buttons)  # only one can receive the bot's messages
+        self._new_token, self._setup_bot_id, self._new_username = token, bot_id, username
+        self._chat_titles = {}
+        for task in self._buttons:  # only one can receive the bot's messages
+            task.cancel()
+        self._buttons = []
         self._bot_setup = bot
         self._setup = asyncio.create_task(self._wait_for_writers(bot))
         return username
@@ -496,6 +660,7 @@ class Engine:
         while True:
             try:
                 async for found in writers(bot):
+                    self._chat_titles[found[0]] = found[1]
                     self.emit("bot_chat", found)
             except (BotUnavailable, BotError) as e:
                 log.warning("waiting for a bot message: %s", e)
@@ -504,18 +669,26 @@ class Engine:
     async def choose_bot_chat(self, chat_id: int) -> None:
         if not self._bot_setup:
             raise UserError("Подключите бота заново.")
+        target = self._bot(self._setup_bot_id)
         try:
             await greet(self._bot_setup, chat_id)
         except (BotError, BotUnavailable) as e:
             raise UserError("Бот не смог написать в этот чат. Попробуйте ещё раз.") from e
-        self.secrets.set(KEYRING_BOT_TOKEN, self._new_token)
-        await self.update({"bot_chat_id": chat_id})
-        old = self.outbox.bot
-        self._connect_outbox()
-        self._set_problem("bot", None)
+        was_runnable = self._runnable(target)
+        self.secrets.set(target.token_key, self._new_token)
+        target.bot_chat_id = chat_id
+        target.bot_username = self._new_username
+        target.bot_chat_title = self._chat_titles.get(chat_id, "")
+        self._save_bots()
+        old = self.outboxes[target.id].bot
+        self.outboxes[target.id].bot = None
+        self._connect_outbox(target)
+        self._set_problem(f"bot:{target.id}", None)
         await self.cancel_setup()
-        self._wake.set()
-        if old:
+        if self._runnable(target) != was_runnable:
+            await self._restart_reading()
+        self.emit("bots")
+        if old and all(o.bot is not old for o in self.outboxes.values()):
             await asyncio.sleep(0)
             await old.close()
 
@@ -526,13 +699,13 @@ class Engine:
         if self._bot_setup:
             await self._bot_setup.close()
             self._bot_setup = None
-        if self._buttons is None or self._buttons.done():
+        if not any(not t.done() for t in self._buttons):
             self._restart_buttons()
 
     async def set_key(self, key: str) -> None:
         """Checks the key with a free request, then saves it."""
         key = key.strip()
-        client = self.ai_factory(self.config, key).client
+        client = self.ai_factory(BotConfig(), key).client
         try:
             await client.models.list(limit=1)
         except anthropic.AuthenticationError as e:
@@ -542,6 +715,12 @@ class Engine:
         self.secrets.set(KEYRING_API_KEY, key)
         self._set_problem("ai", None)
         await self._restart_reading()
+
+    def _drop_secret(self, name: str) -> None:
+        if hasattr(self.secrets, "delete"):
+            self.secrets.delete(name)
+        else:
+            self.secrets.pop(name, None)
 
 
 async def _cancel(task: asyncio.Task | None) -> None:

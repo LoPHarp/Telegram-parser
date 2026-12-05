@@ -1,6 +1,7 @@
 """Settings from config.json. Secrets are never stored there."""
 import json
 import os
+import secrets
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -13,36 +14,71 @@ KEYRING_SESSION = "telegram_session"
 
 
 
+def new_bot_id() -> str:
+    return secrets.token_hex(4)
+
+
 @dataclass
-class Config:
-    splice_quiet_seconds: int = 25
-    splice_max_seconds: int = 300
+class BotConfig:
+    """One bot: its own chats, filters, AI chain, card destination and journal."""
+
+    id: str = field(default_factory=new_bot_id)
+    name: str = "Новый бот"
+    active: bool = True
+    chats: list[int] = field(default_factory=list)  # chats this bot listens to
+    bot_chat_id: int | None = None  # where the bot sends cards; the token is in Secrets
+    bot_username: str = ""  # the Telegram bot, to show which one it is
+    bot_chat_title: str = ""  # the chat the cards go to
+    catch_up: bool = True  # read what arrived while the computer was off
+    catch_up_hours: int = 24
+    # free filters
+    short_check: bool = True
     min_length: int = 10
+    duplicate_check: bool = True
     duplicate_hours: int = 24
     short_text_chars: int = 50
+    ad_check: bool = True
     max_links: int = 3  # this many links or more = advertisement
     max_phones: int = 2
+    ad_patterns: list[str] = field(default_factory=lambda: list(AD_PATTERNS))
     keywords_enabled: bool = False  # off: any unforeseen word would lose an order
     keywords: list[str] = field(default_factory=lambda: list(KEYWORDS))
     stop_words: list[str] = field(default_factory=list)  # a message with one is ignored
-    ad_patterns: list[str] = field(default_factory=lambda: list(AD_PATTERNS))
+    # AI chain (stage 2 makes it configurable)
     crew_description: str = ""  # written by the user in the app, never shipped
     haiku_model: str = "claude-haiku-5-5"
     sonnet_model: str = "claude-sonnet-5-5"
     sonnet_min_confidence: float = 0.5
-    bot_chat_id: int | None = None  # where the bot sends cards
     max_photos: int = 5
+
+    @property
+    def token_key(self) -> str:
+        """Name of this bot's token in the system password storage."""
+        return f"{KEYRING_BOT_TOKEN}:{self.id}"
+
+
+_BOT_FIELDS = {f.name for f in fields(BotConfig)} - {"id", "name", "active"}
+
+
+@dataclass
+class Config:
+    splice_quiet_seconds: int = 25
+    splice_max_seconds: int = 300
     api_id: int | None = None  # from my.telegram.org
     api_hash: str = ""
-    chats: list[int] = field(default_factory=list)  # chats to listen to
-    catch_up: bool = True  # read what arrived while the computer was off
-    catch_up_hours: int = 24
     keep_awake: bool = True  # do not let the computer fall asleep
-    # USD per million tokens: input, output, cache read, cache write
-    prices: dict = field(default_factory=lambda: {
-        "haiku": [0.10, 0.50, 0.01, 0.125],
-        "sonnet": [2.00, 10.00, 0.10, 2.50],
-    })
+    account_name: str = ""  # the reading account, shown at the top of the window
+    bots: list[BotConfig] = field(default_factory=list)
+    # set while loading a config of the one-bot version; not saved
+    migrated: bool = field(default=False, compare=False, repr=False)
+
+    def bot(self, bot_id: str) -> BotConfig | None:
+        return next((b for b in self.bots if b.id == bot_id), None)
+
+    @property
+    def first_bot(self) -> BotConfig:
+        """For the terminal tools, which work with one bot."""
+        return self.bots[0] if self.bots else BotConfig()
 
 
 def load_config(path: Path | str = "config.json") -> Config:
@@ -50,10 +86,24 @@ def load_config(path: Path | str = "config.json") -> Config:
     if not path.exists():
         return Config()
     data = json.loads(path.read_text(encoding="utf-8"))
-    unknown = set(data) - {f.name for f in fields(Config)}
+    data.pop("prices", None)  # spending is no longer counted in the settings
+    data.pop("migrated", None)
+    migrated = False
+    if "bots" not in data:  # the one-bot version kept the bot's settings at the top
+        old = {name: data.pop(name) for name in list(data) if name in _BOT_FIELDS}
+        data["bots"] = [asdict(BotConfig(name="Заказы", **old))] if old else []
+        migrated = bool(old)
+    known = {f.name for f in fields(Config)}
+    unknown = set(data) - known
     if unknown:
         raise ValueError(f"Unknown settings in {path}: {', '.join(sorted(unknown))}")
-    return Config(**data)
+    bots = []
+    for raw in data.pop("bots"):
+        extra = set(raw) - {f.name for f in fields(BotConfig)}
+        if extra:
+            raise ValueError(f"Unknown bot settings in {path}: {', '.join(sorted(extra))}")
+        bots.append(BotConfig(**raw))
+    return Config(**data, bots=bots, migrated=migrated)
 
 
 def _write_private(path: Path, data: dict) -> None:
@@ -64,7 +114,14 @@ def _write_private(path: Path, data: dict) -> None:
 
 
 def save_config(config: Config, path: Path | str) -> None:
-    _write_private(Path(path), asdict(config))
+    data = asdict(config)
+    data.pop("migrated")
+    _write_private(Path(path), data)
+
+
+def save_bots(config: Config, path: Path | str) -> None:
+    """Writes the bots and leaves the other settings in the file as they are."""
+    update_config(path, bots=[asdict(b) for b in config.bots])
 
 
 def update_config(path: Path | str, **values) -> None:
@@ -87,17 +144,14 @@ class Secrets:
 
         keyring.set_password(KEYRING_SERVICE, name, value)
 
+    def delete(self, name: str) -> None:
+        import keyring
+        from keyring.errors import PasswordDeleteError
 
-def get_bot_token() -> str | None:
-    import keyring
-
-    return keyring.get_password(KEYRING_SERVICE, KEYRING_BOT_TOKEN)
-
-
-def set_bot_token(token: str) -> None:
-    import keyring
-
-    keyring.set_password(KEYRING_SERVICE, KEYRING_BOT_TOKEN, token)
+        try:
+            keyring.delete_password(KEYRING_SERVICE, name)
+        except PasswordDeleteError:
+            pass
 
 
 def get_session() -> str | None:

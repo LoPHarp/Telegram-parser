@@ -1,6 +1,15 @@
-from PySide6.QtWidgets import QButtonGroup, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
+"""A bot's free filters: short messages, duplicates, advertisement and word lists."""
+from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QLineEdit,
+    QSpinBox,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..widgets import Flow, Page, ToggleRow, button, clear, label, plural, row, scrolled
+from ..widgets import Flow, Page, ToggleRow, button, clear, label, plural, row
 
 
 class WordList(QWidget):
@@ -9,6 +18,7 @@ class WordList(QWidget):
     def __init__(self, core, setting: str, example: str):
         super().__init__()
         self.core, self.setting = core, setting
+        self.bot_id = ""
         self.words: list[str] = []
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -50,7 +60,8 @@ class WordList(QWidget):
         self._draw()
         number = len(self.words)
         self.note.setText(f"{text} В списке {number} {plural(number, 'запись', 'записи', 'записей')}.")
-        self.core.ask(self, "update", {self.setting: list(self.words)}, failed=self.note.setText)
+        self.core.ask(self, "update_bot", self.bot_id, {self.setting: list(self.words)},
+                      failed=self.note.setText)
 
     def _draw(self) -> None:
         clear(self.flow)
@@ -61,9 +72,34 @@ class WordList(QWidget):
         self.holder.updateGeometry()
 
 
-class WordsPage(Page):
+class FiltersPage(Page):
+    """Checks that cost nothing and run before the AI."""
+
     def __init__(self, core):
-        super().__init__(core, "Слова", scroll=False)
+        super().__init__(core, "Фильтры")
+        self.bot_id = ""
+        self.box.addWidget(label("Бесплатные проверки до нейросетей. Выключенная проверка "
+                                 "пропускает всё дальше.", "muted", wrap=True))
+        self.short = ToggleRow("Короткие сообщения",
+                               "Пропускать сообщения, в которых меньше букв, чем здесь:")
+        self.short.changed.connect(lambda on: self._save(short_check=on))
+        self.length = QSpinBox(minimum=1, maximum=500, suffix=" симв.")
+        self.length.setFixedWidth(150)
+        self._length_timer = QTimer(self, singleShot=True, interval=600)
+        self._length_timer.timeout.connect(lambda: self._save(min_length=self.length.value()))
+        self.length.valueChanged.connect(lambda _: self._length_timer.start())
+        self.short.layout().itemAt(0).layout().addLayout(row(self.length, None))
+        self.duplicates = ToggleRow("Дубли", "Один и тот же текст из разных чатов присылать "
+                                             "один раз за сутки.")
+        self.duplicates.changed.connect(lambda on: self._save(duplicate_check=on))
+        self.ads = ToggleRow("Реклама", "Пропускать сообщения, похожие на рекламу: «предлагаем», "
+                                        "«скидки», много ссылок и телефонов.")
+        self.ads.changed.connect(lambda on: self._save(ad_check=on))
+        for part in (self.short, self.duplicates, self.ads):
+            self.box.addWidget(part)
+
+        self.box.addSpacing(10)
+        self.box.addWidget(label("Слова", "section"))
         self.switch = ToggleRow(
             "Включить фильтр по словам",
             "Тогда программа проверяет только сообщения, где есть слово из списка. "
@@ -89,28 +125,42 @@ class WordsPage(Page):
             self.tabs.append(tab)
             content = QWidget()
             box = QVBoxLayout(content)
-            box.setContentsMargins(0, 0, 8, 0)
+            box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(16)
             for part in parts:
                 box.addWidget(part)
             box.addStretch()
-            self.stack.addWidget(scrolled(content))
+            self.stack.addWidget(content)
         self.tabs[0].setChecked(True)
         self.box.addLayout(row(*self.tabs, None, spacing=6))
-        self.box.addWidget(self.stack, 1)
+        self.box.addWidget(self.stack)
+        self.box.addStretch()
 
     def open(self, number: int) -> None:
         self.tabs[number].setChecked(True)
         self.stack.setCurrentIndex(number)
 
     def on_show(self) -> None:
-        self.core.ask(self, "settings", done=self.show_data)
+        self.search.bot_id = self.ignore.bot_id = self.bot_id
+        self.core.ask(self, "bot", self.bot_id, done=self.show_data)
 
     def show_data(self, data: dict) -> None:
+        self.short.toggle.set_quietly(data["short_check"])
+        if not self._length_timer.isActive():  # a fresh change is not saved yet
+            with QSignalBlocker(self.length):
+                self.length.setValue(data["min_length"])
+        self.length.setEnabled(data["short_check"])
+        self.duplicates.toggle.set_quietly(data["duplicate_check"])
+        self.ads.toggle.set_quietly(data["ad_check"])
         self.switch.toggle.set_quietly(data["keywords_enabled"])
         self._state(data["keywords_enabled"])
         self.search.show_words(data["keywords"])
         self.ignore.show_words(data["stop_words"])
+
+    def _save(self, **values) -> None:
+        if "short_check" in values:
+            self.length.setEnabled(values["short_check"])
+        self.core.ask(self, "update_bot", self.bot_id, values)
 
     def _state(self, on: bool) -> None:
         self.hint.setText("Фильтр включён." if on else
@@ -118,4 +168,5 @@ class WordsPage(Page):
 
     def _switched(self, on: bool) -> None:
         self._state(on)
-        self.core.ask(self, "update", {"keywords_enabled": on}, failed=self.hint.setText)
+        self.core.ask(self, "update_bot", self.bot_id, {"keywords_enabled": on},
+                      failed=self.hint.setText)

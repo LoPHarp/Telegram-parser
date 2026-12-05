@@ -121,7 +121,7 @@ def test_card_waits_for_the_connection_and_is_retried():
 def test_buttons_save_the_mark(kind, blocked):
     fake, state = FakeTelegram(updates=[press(f"{kind}:1")]), State()
     deliver(fake, state, author="user9")
-    buttons = Buttons(fake.bot, state, CHAT)
+    buttons = Buttons(fake.bot, state, lambda bot_id: CHAT)
     asyncio.run(buttons.poll(timeout=0))
     assert state.examples() == [("Нужен мастер положить плитку",
                                  "реклама" if blocked else "не заказ")]
@@ -132,14 +132,14 @@ def test_buttons_save_the_mark(kind, blocked):
 def test_presses_from_other_chats_are_ignored():
     fake, state = FakeTelegram(), State()
     deliver(fake, state)
-    asyncio.run(Buttons(fake.bot, state, CHAT).handle(press("ad:1", chat=999)))
+    asyncio.run(Buttons(fake.bot, state, lambda bot_id: CHAT).handle(press("ad:1", chat=999)))
     assert state.examples() == [] and not state.is_blocked("user1")
 
 
 def test_second_running_copy_is_reported():
     fake = FakeTelegram(fail={"getUpdates": 409})
     with pytest.raises(BotError, match="другая запущенная программа"):
-        asyncio.run(Buttons(fake.bot, State(), CHAT).poll(timeout=0))
+        asyncio.run(Buttons(fake.bot, State(), lambda bot_id: CHAT).poll(timeout=0))
 
 
 def test_token_never_leaks_into_errors():
@@ -158,7 +158,7 @@ def test_token_never_leaks_into_errors():
 
 def test_marks_reach_the_sonnet_prompt():
     from parser_core.pipeline import Pipeline
-    from parser_core.config import Config
+    from parser_core.config import BotConfig as Config
 
     class Recorder:
         examples = None
@@ -171,11 +171,14 @@ def test_marks_reach_the_sonnet_prompt():
             raise AssertionError("stop here")
 
     state, ai = State(), Recorder()
-    card = state.add_card(Group([msg("Продаю окна дешево")]), "[]")
+    card = state.add_card(Group([msg("Продаю окна дешево")]), "[]", "mine")
     state.mark(card, "ad")
+    other = state.add_card(Group([msg("Чужая отметка")]), "[]", "other")
+    state.mark(other, "no")
     with pytest.raises(AssertionError):
-        asyncio.run(Pipeline(Config(), state, ai).process(group("Нужен мастер положить плитку")))
-    assert ai.examples == [("Продаю окна дешево", "реклама")]
+        asyncio.run(Pipeline(Config(id="mine"), state, ai).process(
+            group("Нужен мастер положить плитку")))
+    assert ai.examples == [("Продаю окна дешево", "реклама")]  # only this bot's marks
 
 
 def test_a_refused_card_does_not_stop_the_listener():

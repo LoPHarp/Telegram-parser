@@ -39,6 +39,9 @@ _NEW_COLUMNS = [
     ("journal", "corrected", "INTEGER NOT NULL DEFAULT 0"),
     ("journal", "verdict", "TEXT"),
     ("retries", "journal_id", "INTEGER"),
+    ("journal", "bot_id", "TEXT NOT NULL DEFAULT ''"),
+    ("cards", "bot_id", "TEXT NOT NULL DEFAULT ''"),
+    ("retries", "bot_id", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -53,6 +56,16 @@ class State:
             known = [row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")]
             if column not in known:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        self.db.execute("CREATE INDEX IF NOT EXISTS journal_bot ON journal (bot_id, id)")
+
+    def adopt(self, bot_id: str) -> None:
+        """Gives the rows of the one-bot version to its bot."""
+        for table in ("journal", "cards", "retries"):
+            self.db.execute(f"UPDATE {table} SET bot_id = ? WHERE bot_id = ''", (bot_id,))
+
+    def forget_bot(self, bot_id: str) -> None:
+        """A deleted bot: its waiting messages are not retried. The journal stays for the files."""
+        self.db.execute("DELETE FROM retries WHERE bot_id = ?", (bot_id,))
 
     def is_duplicate(self, digest: str, now: int, ttl: int, owner: str = "") -> bool:
         """Remembers the hash. The ttl counts from the first sighting.
@@ -87,14 +100,15 @@ class State:
         return self.db.execute(query, (author_id,)).fetchone() is not None
 
     def log(self, group: Group, reason: str, detail: str = "",
-            verdict: str | None = None) -> int:
+            verdict: str | None = None, bot_id: str = "") -> int:
         m = group.first
         return self.db.execute(
             "INSERT INTO journal (chat_id, chat_title, msg_ids, date, author_id, author_name,"
-            " reason, detail, text, payload, verdict) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " reason, detail, text, payload, verdict, bot_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (m.chat_id, m.chat_title, json.dumps(group.msg_ids), m.date, m.author_id,
              m.author_name, reason, detail, group.text,
-             group.pack() if self.keep_payload else None, verdict),
+             group.pack() if self.keep_payload else None, verdict, bot_id),
         ).lastrowid
 
     def relog(self, journal_id: int, reason: str, detail: str = "",
@@ -108,21 +122,29 @@ class State:
     def entry(self, journal_id: int):
         return self.db.execute("SELECT * FROM journal WHERE id = ?", (journal_id,)).fetchone()
 
-    def entries(self, kind: str = "all", before: int | None = None, limit: int = 50) -> list:
+    def entries(self, kind: str = "all", before: int | None = None, limit: int = 50,
+                bot_id: str | None = None) -> list:
         """Journal rows, newest first. kind: "all", "orders" or "dropped"."""
         orders = "(reason = 'sent' OR corrected = 1)"
         where = {"all": "1", "orders": orders,
                  "dropped": f"NOT {orders} AND reason != 'pending_ai'"}[kind]
+        params: tuple = (before or 2**62, limit)
+        if bot_id is not None:
+            where += " AND bot_id = ?"
+            params = (bot_id, *params)
         return self.db.execute(
             f"SELECT * FROM journal WHERE {where} AND id < ? ORDER BY id DESC LIMIT ?",
-            (before or 2**62, limit)).fetchall()
+            params).fetchall()
 
-    def counts(self, since: int) -> dict[str, int]:
+    def counts(self, since: int = 0, bot_id: str | None = None) -> dict[str, int]:
+        where, params = "date >= ?", (since,)
+        if bot_id is not None:
+            where, params = where + " AND bot_id = ?", (since, bot_id)
         row = self.db.execute(
             "SELECT COUNT(*) AS total,"
             " SUM(reason = 'sent' OR corrected = 1) AS sent,"
             " SUM(reason = 'pending_ai' AND corrected = 0) AS waiting"
-            " FROM journal WHERE date >= ?", (since,)).fetchone()
+            f" FROM journal WHERE {where}", params).fetchone()
         sent, waiting = row["sent"] or 0, row["waiting"] or 0
         return {"read": row["total"], "sent": sent, "dropped": row["total"] - sent - waiting}
 
@@ -141,20 +163,21 @@ class State:
         query = "SELECT * FROM journal ORDER BY id DESC LIMIT ?"
         return self.db.execute(query, (limit,)).fetchall()
 
-    def add_card(self, group: Group, parts: str) -> int:
+    def add_card(self, group: Group, parts: str, bot_id: str = "") -> int:
         m = group.first
         return self.db.execute(
-            "INSERT INTO cards (chat_id, msg_ids, author_id, author_name, text, parts)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (m.chat_id, json.dumps(group.msg_ids), m.author_id, m.author_name, group.text, parts),
+            "INSERT INTO cards (chat_id, msg_ids, author_id, author_name, text, parts, bot_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (m.chat_id, json.dumps(group.msg_ids), m.author_id, m.author_name, group.text, parts,
+             bot_id),
         ).lastrowid
 
     def card(self, card_id: int):
         return self.db.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
 
-    def unsent_cards(self) -> list[int]:
-        query = "SELECT id FROM cards WHERE sent_at IS NULL ORDER BY id"
-        return [row["id"] for row in self.db.execute(query)]
+    def unsent_cards(self, bot_id: str = "") -> list[int]:
+        query = "SELECT id FROM cards WHERE sent_at IS NULL AND bot_id = ? ORDER BY id"
+        return [row["id"] for row in self.db.execute(query, (bot_id,))]
 
     def mark_card_sent(self, card_id: int, now: int) -> None:
         self.db.execute("UPDATE cards SET sent_at = ? WHERE id = ?", (now, card_id))
@@ -164,11 +187,11 @@ class State:
         self.db.execute("INSERT OR REPLACE INTO marks VALUES (?, ?, strftime('%s', 'now'))",
                         (card_id, kind))
 
-    def examples(self, limit: int = 20) -> list[tuple[str, str]]:
-        """The brigade's latest marks as (text, label) for the Sonnet prompt."""
+    def examples(self, bot_id: str = "", limit: int = 20) -> list[tuple[str, str]]:
+        """This bot's latest marks as (text, label) for the Sonnet prompt."""
         rows = self.db.execute(
             "SELECT c.text, m.kind FROM marks m JOIN cards c ON c.id = m.card_id"
-            " ORDER BY m.ts DESC, m.card_id DESC LIMIT ?", (limit,))
+            " WHERE c.bot_id = ? ORDER BY m.ts DESC, m.card_id DESC LIMIT ?", (bot_id, limit))
         labels = {"no": "не заказ", "ad": "реклама", "yes": "заказ"}
         return [(row["text"], labels[row["kind"]]) for row in rows]
 
@@ -196,9 +219,10 @@ class State:
         self.db.execute("DELETE FROM seen WHERE msg_id < (SELECT last_id - ? FROM progress"
                         " WHERE progress.chat_id = seen.chat_id)", (keep,))
 
-    def add_retry(self, payload: str, next_try: int, journal_id: int | None = None) -> None:
-        self.db.execute("INSERT INTO retries (payload, next_try, journal_id) VALUES (?, ?, ?)",
-                        (payload, next_try, journal_id))
+    def add_retry(self, payload: str, next_try: int, journal_id: int | None = None,
+                  bot_id: str = "") -> None:
+        self.db.execute("INSERT INTO retries (payload, next_try, journal_id, bot_id)"
+                        " VALUES (?, ?, ?, ?)", (payload, next_try, journal_id, bot_id))
 
     def due_retry(self, now: int):
         query = "SELECT * FROM retries WHERE next_try <= ? ORDER BY id LIMIT 1"

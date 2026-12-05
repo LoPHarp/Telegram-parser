@@ -8,17 +8,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .account import choose_chats, login, set_api, single_instance
+from .account import login, set_api, single_instance
 from .ai import AI, AIConfigError
 from .bot import BotError, BotUnavailable
-from .bot_setup import connect_bot
-from .bot_test import run_bot_test
 from .config import Config, get_api_key, load_config, save_config, set_api_key
 from .export_reader import find_exports
 from .measure import measure_ai, measure_free, read_labels
 from .paths import OLD_CONFIG, OLD_STATE, default
 from .pipeline import REASONS, Pipeline
-from .runner import run_listen
 from .sample import collect, iter_groups, write_sample
 from .state import State
 
@@ -32,7 +29,7 @@ def make_ai(config: Config) -> AI:
     key = get_api_key()
     if not key:
         sys.exit("Нет ключа Anthropic. Выполните: python -m parser_core set-key")
-    return AI(config, anthropic.AsyncAnthropic(api_key=key))
+    return AI(config.first_bot, anthropic.AsyncAnthropic(api_key=key))
 
 
 def exports(args) -> list[Path]:
@@ -47,7 +44,7 @@ async def cmd_run(args, config: Config) -> None:
     args.journal.unlink(missing_ok=True)  # every replay starts from a clean state
     state = State(args.journal)
     ai = make_ai(config) if args.ai else None
-    pipeline = Pipeline(config, state, ai)
+    pipeline = Pipeline(config.first_bot, state, ai)
     counts, chats, messages, asked = collections.Counter(), set(), 0, 0
     started = time.monotonic()
     for group in iter_groups(exports(args), config):
@@ -88,9 +85,9 @@ async def cmd_measure(args, config: Config) -> None:
         sys.exit(f"В {args.sample} нет ни одной метки")
     orders = sum(r[2] for r in rows)
     print(f"Размечено: {len(rows)}, из них заказов: {orders}")
-    print("\n".join(measure_free(rows, config)))
+    print("\n".join(measure_free(rows, config.first_bot)))
     if args.ai:
-        print("\n".join(await measure_ai(rows, config, make_ai(config))))
+        print("\n".join(await measure_ai(rows, config.first_bot, make_ai(config))))
 
 
 def cmd_journal(args) -> None:
@@ -132,31 +129,16 @@ def main(argv: list[str] | None = None) -> None:
                          help="для прогона выгрузок: testdata/run/journal.db")
     journal.add_argument("--last", type=int, default=30)
 
-    bot_test = sub.add_parser("bot-test", help="прислать проверочные карточки и принять кнопки")
-    bot_test.add_argument("--db", type=Path, default=Path("testdata/run/bot.db"))
-
     sub.add_parser("set-api", help="сохранить api_id и api_hash")
     sub.add_parser("login", help="войти в читающий аккаунт по QR-коду")
-    sub.add_parser("chats", help="выбрать чаты, которые слушать")
-    listen = sub.add_parser("listen", help="слушать чаты и присылать заказы боту")
-    listen.add_argument("--db", type=Path, default=LIVE_DB)
 
     sub.add_parser("set-key", help="сохранить ключ Anthropic в системном хранилище")
-    sub.add_parser("set-bot", help="сохранить токен бота и выбрать, куда слать карточки")
     sub.add_parser("init-config", help="создать config.json с настройками по умолчанию")
 
     args = parser.parse_args(argv)
     if args.command == "set-key":
         set_api_key(getpass.getpass("Ключ Anthropic (ввод не виден): ").strip())
         print("Ключ сохранён.")
-        return
-    if args.command == "set-bot":
-        try:
-            asyncio.run(connect_bot(args.config))
-        except (BotError, BotUnavailable, ValueError) as e:
-            sys.exit(str(e))
-        except KeyboardInterrupt:
-            sys.exit("\nОтменено.")
         return
     if args.command == "set-api":
         try:
@@ -179,16 +161,9 @@ def main(argv: list[str] | None = None) -> None:
     try:
         if args.command == "run":
             asyncio.run(cmd_run(args, config))
-        elif args.command == "bot-test":
-            asyncio.run(run_bot_test(config, args.db))
-        elif args.command == "listen":
-            asyncio.run(run_listen(config, make_ai(config), args.db))
         elif args.command == "login":
             with single_instance():
                 asyncio.run(login(config))
-        elif args.command == "chats":
-            with single_instance():
-                asyncio.run(choose_chats(config, args.config))
         elif args.command == "sample":
             cmd_sample(args, config)
         else:
