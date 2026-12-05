@@ -153,7 +153,7 @@ class Window(QWidget):
 
     def _bot_created(self, bot_id: str) -> None:
         """A new scheme goes straight to connecting its Telegram bot."""
-        self.open_bot(bot_id, 4)
+        self.open_bot(bot_id, 5)
         self.bot.settings.start_connecting()
 
     def _state_clicked(self) -> None:

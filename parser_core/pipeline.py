@@ -47,6 +47,7 @@ class Decision:
     detail: str = ""  # for "sent": the card's title
     steps: list[Step] | None = None
     journal_id: int | None = None
+    values: dict | None = None  # the blocks' answers, for the card's marks
 
 
 class Pipeline:
@@ -102,7 +103,9 @@ class Pipeline:
             ok, why = passes(block, answer)
             if not ok:
                 return Decision("ai_dropped", f"блок {number} «{block.name}»: {why}", steps)
-        return Decision("sent", title_of(answers, group.text), steps)
+        answers_only = {k: v for k, v in values.items()
+                        if k.startswith(("ответ блока", "блок "))}
+        return Decision("sent", title_of(answers, group.text), steps, values=answers_only)
 
     async def _retry(self, call, *args):
         for delay in self.retry_delays:

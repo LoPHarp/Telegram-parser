@@ -6,8 +6,8 @@ import time
 from collections.abc import Sequence
 
 from .bot import Bot, BotError, BotUnavailable
-from .cards import build_card, keyboard
-from .models import Group
+from .cards import CardSettings, build_card, keyboard
+from .models import Attachment, Group
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -15,24 +15,34 @@ log = logging.getLogger(__name__)
 
 class Outbox:
     def __init__(self, bot: Bot, state: State, chat_id: int, max_photos: int = 5,
-                 bot_id: str = ""):
+                 bot_id: str = "", config=None):
         self.bot = bot
         self.state = state
         self.chat_id = chat_id
         self.max_photos = max_photos
         self.bot_id = bot_id  # whose cards these are
+        self.config = config  # the scheme: its card's look; None means the usual card
         self._lock = asyncio.Lock()  # a retry must not send a card that is on its way
 
-    async def deliver(self, group: Group, title: str, photos: Sequence[bytes] = (),
-                      missed: bool = False, mark: str = "") -> bool:
-        """Saves the card first, so it survives a lost connection. True if it went out."""
+    @property
+    def card(self) -> CardSettings:
+        return self.config.card if self.config is not None else CardSettings()
+
+    async def deliver(self, group: Group, title: str, attachments: Sequence = (),
+                      missed: bool = False, mark: str = "",
+                      extra: dict[str, str] | None = None) -> bool:
+        """Saves the card first, so it survives a lost connection. True if it went out.
+
+        attachments: Attachment objects (bytes alone are photos). extra: the blocks' answers
+        for the template's marks.
+        """
+        parts = build_card(group, title, missed, self.card.template, extra)
         async with self._lock:
-            card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)),
-                                          self.bot_id)
+            card_id = self.state.add_card(group, json.dumps(parts), self.bot_id)
             if mark:
                 self.state.mark(card_id, mark)
             self.state.commit()
-            return await self._send(card_id, photos)
+            return await self._send(card_id, attachments)
 
     async def flush(self) -> int:
         """Retries unsent cards, oldest first. Their photos are not kept."""
@@ -47,9 +57,15 @@ class Outbox:
                     log.warning("card %s not sent: %s", card_id, e)
         return sent
 
-    async def _send(self, card_id: int, photos: Sequence[bytes]) -> bool:
+    async def _send(self, card_id: int, attachments: Sequence) -> bool:
         parts = json.loads(self.state.card(card_id)["parts"])
-        reply_to = await self._send_photos(list(photos)[:self.max_photos])
+        items = [a if isinstance(a, Attachment) else Attachment("photo", a) for a in attachments]
+        photos = [a.data for a in items if a.kind == "photo"][:self.max_photos]
+        reply_to = await self._send_photos(photos)
+        for item in items:
+            if item.kind in ("gif", "file"):
+                sent = await self._send_file(item)
+                reply_to = reply_to or sent
         try:
             for number, part in enumerate(parts):
                 params = {"chat_id": self.chat_id, "text": part, "parse_mode": "HTML",
@@ -57,7 +73,7 @@ class Outbox:
                 if number == 0 and reply_to:
                     params["reply_parameters"] = {"message_id": reply_to,
                                                   "allow_sending_without_reply": True}
-                if number == len(parts) - 1:
+                if number == len(parts) - 1 and self.card.buttons:
                     params["reply_markup"] = keyboard(card_id)
                 await self.bot.call("sendMessage", params)
         except BotUnavailable:
@@ -83,5 +99,17 @@ class Outbox:
                 {"chat_id": self.chat_id, "media": media, "disable_notification": True},
                 files=files, timeout=60)
             return result[0]["message_id"]
+        except (BotError, BotUnavailable):
+            return None
+
+    async def _send_file(self, item: Attachment) -> int | None:
+        """An animation or a file, silently. Failure is not a reason to lose the card."""
+        method, field = ("sendAnimation", "animation") if item.kind == "gif" else \
+            ("sendDocument", "document")
+        try:
+            result = await self.bot.call(
+                method, {"chat_id": self.chat_id, "disable_notification": True},
+                files={field: (item.name or field, item.data)}, timeout=120)
+            return result["message_id"]
         except (BotError, BotUnavailable):
             return None

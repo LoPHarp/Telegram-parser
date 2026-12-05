@@ -436,3 +436,22 @@ def test_old_description_goes_into_the_second_block(tmp_path):
     [bot] = load_config(path).bots
     assert "Только плитка" in bot.blocks[1].prompt
     assert bot.blocks[1].conditions[1].value == "0.7"
+
+
+def test_card_settings_are_saved(world):
+    async def scenario(engine):
+        await world.status("working")
+        card = (await engine.bot(world.bot_id))["card"]
+        assert card["photos"] and card["buttons"] and not card["files"]
+        await engine.set_card(world.bot_id, {"template": "**{{заголовок}}**\n{{текст}}",
+                                             "buttons": False})
+        with pytest.raises(UserError, match="карточке"):
+            await engine.set_card(world.bot_id, {"template": " "})
+        saved = json.loads(world.config_path.read_text(encoding="utf-8"))["bots"][0]["card"]
+        assert saved["template"].startswith("**") and not saved["buttons"]
+        world.source.push(now_order())
+        await world.until(lambda: any(m == "sendMessage" for b in world.bots for m, _ in b.sent))
+        [card] = [p for b in world.bots for m, p in b.sent if m == "sendMessage"]
+        assert card["text"].startswith("<b>Плитка</b>\n") and "reply_markup" not in card
+
+    world.run(scenario)

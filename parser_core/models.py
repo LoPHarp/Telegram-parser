@@ -22,6 +22,15 @@ class Message:
 
 
 @dataclass
+class Attachment:
+    """A picture, an animation or a file to send above the card."""
+
+    kind: str  # "photo", "gif" or "file"
+    data: bytes
+    name: str = ""
+
+
+@dataclass
 class Group:
     """One or several messages of one author glued together."""
 

@@ -13,7 +13,7 @@ from telethon.sessions import StringSession
 from telethon.tl import types
 
 from .config import Config
-from .models import Message
+from .models import Attachment, Message
 
 log = logging.getLogger(__name__)
 CATCH_UP_CAP = 3000  # per chat, so a huge chat cannot eat the memory
@@ -87,6 +87,22 @@ def to_message(raw, chat: Chat, sender) -> Message:
     )
 
 
+MAX_FILE = 20 * 1024 * 1024  # bigger files are not worth the wait: the link opens them
+
+
+def _attachment_kind(raw) -> str:
+    if not raw or raw.media is None:
+        return ""
+    if isinstance(raw.media, types.MessageMediaPhoto):
+        return "photo"
+    if raw.gif:
+        return "gif"
+    if raw.document and not (raw.video or raw.voice or raw.audio or raw.sticker or
+                             raw.video_note):
+        return "file"
+    return ""
+
+
 async def patiently(request):
     """Runs the request; when Telegram asks to wait, waits and repeats."""
     while True:
@@ -130,16 +146,27 @@ class TelegramSource:
 
         return [await self._convert(raw, chat) for raw in reversed(await patiently(fetch))]
 
-    async def photos(self, chat_id: int, msg_ids: list[int], limit: int) -> list[bytes]:
-        """Photos of these messages (chat_id is the bare id). Videos are not downloaded."""
+    async def attachments(self, chat_id: int, msg_ids: list[int], photos: int = 5,
+                          gifs: int = 0, files: int = 0) -> list[Attachment]:
+        """Photos, animations and files of these messages (chat_id is the bare id).
+
+        Each number is the most of that kind. Videos, voice and stickers are never downloaded,
+        nor anything larger than MAX_FILE.
+        """
         entity = self._chats[chat_id].entity
         found = await patiently(lambda: self.client.get_messages(entity, ids=list(msg_ids)))
-        photos = []
+        left = {"photo": photos, "gif": gifs, "file": files}
+        result = []
         for raw in found:
-            if len(photos) < limit and raw and isinstance(raw.media, types.MessageMediaPhoto):
-                if data := await patiently(lambda: self.client.download_media(raw, file=bytes)):
-                    photos.append(data)
-        return photos
+            kind = _attachment_kind(raw)
+            if not kind or left[kind] <= 0 or (raw.file and (raw.file.size or 0) > MAX_FILE):
+                continue
+            if data := await patiently(lambda: self.client.download_media(raw, file=bytes)):
+                left[kind] -= 1
+                name = (raw.file.name if raw.file and raw.file.name else "") or {
+                    "photo": "photo.jpg", "gif": "animation.mp4", "file": "file"}[kind]
+                result.append(Attachment(kind, data, name))
+        return result
 
     def listen(self, chats: list[Chat], callback) -> None:
         """Replaces the previous list of chats, if there was one."""

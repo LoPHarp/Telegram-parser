@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .blocks import Block, default_blocks
+from .cards import CardSettings
 from .lists import AD_PATTERNS, KEYWORDS
 
 KEYRING_SERVICE = "TelegramParser"
@@ -47,6 +48,7 @@ class BotConfig:
     stop_words: list[str] = field(default_factory=list)  # a message with one is ignored
     # the AI chain: each block may stop the message
     blocks: list[Block] = field(default_factory=default_blocks)
+    card: CardSettings = field(default_factory=CardSettings)  # how the card looks
     max_photos: int = 5
 
     @property
@@ -63,6 +65,8 @@ _BOT_FIELDS = ({f.name for f in fields(BotConfig)} - {"id", "name", "active"}) |
 def _load_bot(raw: dict) -> BotConfig:
     raw = dict(raw)
     old = {name: raw.pop(name) for name in _OLD_AI if name in raw}
+    if isinstance(raw.get("card"), dict):
+        raw["card"] = CardSettings(**raw["card"])
     if "blocks" in raw:
         raw["blocks"] = [Block.load(b) for b in raw["blocks"]]
     else:

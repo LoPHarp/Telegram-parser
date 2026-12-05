@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from app import theme
 from app.core import Core
@@ -66,7 +66,7 @@ def test_scheme_is_switched_on_its_card(make):
 
 def test_scheme_takes_the_telegram_bot_of_another(make):
     window, engine = make()
-    window.open_bot("d", 4)
+    window.open_bot("d", 5)
     wait(250)
     settings = window.bot.settings
     assert not settings.shared.isHidden() and settings.shared.count() == 2
@@ -154,7 +154,7 @@ def test_failed_switch_goes_back(make):
 
 def test_journal_filters_and_fixes(make):
     window, engine = make()
-    window.open_bot("a", 3)
+    window.open_bot("a", 4)
     wait(200)
     journal = window.bot.journal
     assert journal.list.indexOf(journal.more) == 6
@@ -192,7 +192,7 @@ def test_filters_and_words_are_edited(make):
 
 def test_bot_settings_are_saved(make):
     window, engine = make()
-    window.open_bot("a", 4)
+    window.open_bot("a", 5)
     wait(150)
     settings = window.bot.settings
     settings.name.setText("Главный")
@@ -207,7 +207,7 @@ def test_bot_settings_are_saved(make):
 
 def test_bot_is_deleted_after_asking(make):
     window, engine = make()
-    window.open_bot("c", 4)
+    window.open_bot("c", 5)
     wait(150)
     settings = window.bot.settings
     settings.delete.click()
@@ -311,6 +311,44 @@ def test_warning_for_a_block_that_filters_nothing(make):
     assert not editor.warning.isHidden()
 
 
+def test_card_text_and_switches(make):
+    window, engine = make()
+    window.open_bot("a", 3)
+    wait(250)
+    page = window.bot.card
+    preview = [w.text() for w in page.preview.findChildren(QLabel)]
+    assert any("Плитка в ванной" in text for text in preview)
+    assert any("Не заказ" == text for text in preview)
+    page.buttons.toggle.click()
+    page.files.toggle.click()
+    wait(200)
+    card = engine.bots[0]["card"]
+    assert not card["buttons"] and card["files"]
+    texts = [w.text() for w in page.preview.findChildren(QLabel)]
+    assert "Не заказ" not in texts and any("Файл" in t for t in texts)
+    page.template.setPlainText("Район: ")
+    page.template.moveCursor(page.template.textCursor().MoveOperation.End)
+    marks = [page.marks.itemAt(i).widget().text() for i in range(page.marks.count())]
+    assert "блок 2: район" in marks and "примеры отметок" not in marks
+    page._insert("{{блок 2: район}}")
+    page.template.selectAll()
+    page._make_bold()
+    page.save()
+    wait(200)
+    assert engine.bots[0]["card"]["template"] == "**Район: {{блок 2: район}}**"
+    assert "Сохранено" in page.note.text()
+
+
+def test_card_text_is_saved_when_leaving(make):
+    window, engine = make()
+    window.open_bot("b", 3)
+    wait(250)
+    window.bot.card.template.setPlainText("{{текст}}")
+    window.open_home()
+    wait(200)
+    assert engine.bots[1]["card"]["template"] == "{{текст}}"
+
+
 def test_gear_opens_general_settings(make):
     window, engine = make()
     window.gear.click()
@@ -382,7 +420,7 @@ def test_secrets_do_not_stay_on_the_screen(make):
 
 def test_bot_token_does_not_stay_on_the_screen(make):
     window, _ = make()
-    window.open_bot("d", 4)
+    window.open_bot("d", 5)
     window.bot.settings.start_connecting()
     window.bot.settings.step.token.setText("123:secret")
     window.open_home()

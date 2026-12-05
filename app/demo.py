@@ -10,7 +10,10 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from dataclasses import asdict
+
 from parser_core.blocks import default_blocks
+from parser_core.cards import CardSettings
 from parser_core.engine import UserError
 from parser_core.lists import KEYWORDS
 
@@ -31,6 +34,7 @@ def _bot(bot_id, name, chats, sent, active=True, has_bot=True):
             "min_length": 10, "duplicate_check": True, "ad_check": True,
             "keywords_enabled": False, "keywords": KEYWORDS[:60],
             "stop_words": ["ищу работу", "маникюр", "няня", "аренда авто"],
+            "card": asdict(CardSettings()),
             "blocks": [b.dump() for b in default_blocks(
                 "Берём любой ремонт, стройку и монтаж: электрика, сантехника, плитка, двери, "
                 "мебель.\nНе берём: уборку и перевозки.")]}
@@ -106,6 +110,11 @@ class DemoEngine:
                 raise UserError(f"Блок {number}: напишите задание для нейросети.")
         self._find(bot_id)["blocks"] = blocks
         self.emit("bots")
+
+    async def set_card(self, bot_id, values):
+        if "template" in values and not values["template"].strip():
+            raise UserError("Напишите, что будет в карточке.")
+        self._find(bot_id)["card"].update(values)
 
     async def update_bot(self, bot_id, values):
         if "name" in values and not values["name"].strip():
@@ -220,7 +229,7 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
     engine.status = "working"
     window._refresh_status()
     window.home.refresh()
-    for number, name in enumerate(("chats", "filters", "blocks", "journal", "settings")):
+    for number, name in enumerate(("chats", "filters", "blocks", "card", "journal", "settings")):
         window.open_bot("a", number)
         shot(f"{6 + number:02}-bot-{name}")
     window.bot.open(1)
@@ -231,25 +240,25 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
     shot("08b-block-first")
     window.bot.blocks.open_block(1)
     shot("08c-block-second")
-    window.bot.open(4)
+    window.bot.open(5)
     window.bot.settings.start_connecting()
-    shot("10b-bot-connect")
+    shot("11b-bot-connect")
     window._go(window.new_bot)
-    shot("11-new-bot")
-    for number, name in enumerate(window.settings.sections, 12):
+    shot("12-new-bot")
+    for number, name in enumerate(window.settings.sections, 13):
         window.open_settings(name)
         shot(f"{number}-settings-{name}")
     window.open_settings()
-    shot("16-settings")
+    shot("17-settings")
     window.open_settings("account")
     window.settings._start_step("account")
-    shot("17-settings-login")
+    shot("18-settings-login")
     window._open_wizard(dict.fromkeys(("api", "login", "key", "bot"), False))
     for number, (name, step) in enumerate(window.wizard.steps):
         window.wizard._open(number)
         if name == "bot":
             step.connect_bot("1:demo")
-        shot(f"{18 + number}-wizard-{name}")
+        shot(f"{19 + number}-wizard-{name}")
     window.resize(960, 600)
     window.open_home()
     shot("25-home-small")

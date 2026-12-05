@@ -187,3 +187,42 @@ def test_a_refused_card_does_not_stop_the_listener():
         deliver(fake, state)
     assert asyncio.run(Outbox(fake.bot, state, CHAT).flush()) == 0
     assert len(state.unsent_cards()) == 1
+
+
+def test_template_marks_bold_and_empty_lines():
+    from parser_core.cards import segments
+    template = "**{{заголовок}}** для {{автор}}\n{{ник автора}}\n\n\n{{текст}}\nРайон: {{блок 2: район}}"
+    [card] = build_card(group("Нужна плитка", author_username=""), "Плитка", template=template,
+                        extra={"блок 2: район": "центр"})
+    assert card == "<b>Плитка</b> для Имя\n\nНужна плитка\nРайон: центр"
+    kinds = [kind for kind, _, _ in segments("**{{заголовок}}**", {"заголовок": "x"})]
+    assert kinds == ["bold"]
+
+
+def test_text_with_stars_is_not_turned_bold():
+    [card] = build_card(group("цена **договорная**"), "t", template="{{текст}}")
+    assert card == "цена **договорная**"
+
+
+def test_empty_template_result_still_shows_the_text():
+    [card] = build_card(group("Нужен мастер"), "t", template="{{ник автора}}")
+    assert card == "Нужен мастер"
+
+
+def test_buttons_can_be_switched_off():
+    from parser_core.config import BotConfig
+    fake, state, scheme = FakeTelegram(), State(), BotConfig()
+    scheme.card.buttons = False
+    outbox = Outbox(fake.bot, state, CHAT, config=scheme)
+    asyncio.run(outbox.deliver(group("Нужен мастер"), "t"))
+    assert "reply_markup" not in fake.sent()[0]
+
+
+def test_gifs_and_files_go_above_the_card():
+    from parser_core.models import Attachment
+    fake = FakeTelegram()
+    outbox = Outbox(fake.bot, State(), CHAT)
+    asyncio.run(outbox.deliver(group("Нужен мастер"), "t", [
+        Attachment("gif", b"g", "a.mp4"), Attachment("file", b"f", "смета.pdf")]))
+    assert fake.methods() == ["sendAnimation", "sendDocument", "sendMessage"]
+    assert fake.sent()[0]["reply_parameters"]["message_id"] == 101

@@ -15,6 +15,7 @@ from ..chat_list import ChatList
 from ..setup_steps import BotStep
 from ..widgets import NavButton, Page, ToggleRow, button, label, restyle, row
 from .blocks import BlocksPage
+from .card import CardPage
 from .filters import FiltersPage
 from .journal import JournalPage
 
@@ -214,10 +215,12 @@ class BotPage(QWidget):
         self.chats = ChatsPage(core)
         self.filters = FiltersPage(core)
         self.blocks = BlocksPage(core)
+        self.card = CardPage(core)
         self.journal = JournalPage(core)
         self.settings = BotSettingsPage(core)
         self.sections = [("Каналы", "chats", self.chats), ("Фильтры", "filter", self.filters),
                          ("Нейросети", "blocks", self.blocks),
+                         ("Карточка", "card", self.card),
                          ("Журнал", "journal", self.journal),
                          ("Настройки", "settings", self.settings)]
         for _, _, page in self.sections:  # the bot's name is the big title here

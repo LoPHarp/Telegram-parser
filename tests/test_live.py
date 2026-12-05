@@ -13,6 +13,7 @@ from parser_core import telegram
 from parser_core.account import qr_text
 from parser_core.ai import AIConfigError, AIUnavailable
 from parser_core.blocks import Answer
+from parser_core.models import Attachment
 from parser_core.config import BotConfig, Config, update_config
 from parser_core.live import BotRun, Live
 from parser_core.pipeline import Pipeline
@@ -56,9 +57,9 @@ class FakeSource:
             self.push(message)
         return [m for m in self.history if m.msg_id > last_id and m.date >= since]
 
-    async def photos(self, chat_id, msg_ids, limit):
-        self.asked_photos.append((chat_id, msg_ids))
-        return [b"jpg"]
+    async def attachments(self, chat_id, msg_ids, photos=5, gifs=0, files=0):
+        self.asked_photos.append((chat_id, msg_ids, photos, gifs, files))
+        return [Attachment("photo", b"jpg")] if photos else []
 
 
 class FakeAI:
@@ -82,8 +83,9 @@ class FakeOutbox:
     def __init__(self):
         self.cards = []
 
-    async def deliver(self, group, title, photos=(), missed=False):
-        self.cards.append((group.msg_ids, list(photos), missed))
+    async def deliver(self, group, title, attachments=(), missed=False, extra=None):
+        self.cards.append((group.msg_ids, [a.data for a in attachments], missed))
+        self.extra = extra
         return True
 
 
@@ -405,3 +407,28 @@ def test_waiting_message_of_a_switched_off_bot_is_kept():
     settle(live, clock)
     row = state.db.execute("SELECT * FROM retries").fetchone()
     assert row["next_try"] > NOW
+
+
+def test_card_switches_decide_what_is_downloaded():
+    live, source, (a, b), clock = two_bots()
+    b.config.card.photos = False
+    b.config.card.files = True
+    run(live.start())
+    source.push(order(has_media=True))
+    settle(live, clock)
+    assert a.outbox.cards[0][1] == [b"jpg"] and b.outbox.cards[0][1] == []
+    assert sorted(asked[2:] for asked in source.asked_photos) == [(0, 3, 3), (5, 3, 0)]
+    assert a.outbox.extra["блок 2: заголовок"] == "Плитка"  # answers reach the card
+
+
+def test_only_photos_animations_and_files_are_attached():
+    from parser_core.telegram import _attachment_kind
+    photo = SimpleNamespace(media=types.MessageMediaPhoto())
+    plain = dict(gif=False, video=False, voice=False, audio=False, sticker=False,
+                 video_note=False, document=None)
+    doc = lambda **kw: SimpleNamespace(media=object(), **(plain | {"document": object()} | kw))
+    assert _attachment_kind(photo) == "photo"
+    assert _attachment_kind(doc(gif=True)) == "gif"
+    assert _attachment_kind(doc()) == "file"
+    assert _attachment_kind(doc(video=True)) == "" and _attachment_kind(doc(voice=True)) == ""
+    assert _attachment_kind(SimpleNamespace(media=None)) == ""

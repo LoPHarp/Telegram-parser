@@ -183,7 +183,7 @@ class Live:
     async def _handle(self, group: Group) -> None:
         keys = [(m.chat_id, m.msg_id) for m in group.messages]
         missed = any(key in self._missed for key in keys)
-        photos: list | None = None  # downloaded once, even if several bots send the card
+        downloads: dict = {}  # downloaded once, even if several schemes send the card
         for run in list(self.bots.values()):  # a started group is finished for every bot
             if not run.listens(group.first.chat_id) or (missed and not self._wants_missed(
                     run, group)):
@@ -201,9 +201,8 @@ class Live:
                                      decision.journal_id, run.config.id)
             self._report(run, group, decision)
             if decision.reason == "sent":
-                if photos is None:
-                    photos = await self._photos(run, group)
-                await self._deliver(run, group, decision.detail, missed, photos)
+                files = await self._attachments(run, group, downloads)
+                await self._deliver(run, group, decision, missed, files)
             self.state.commit()
         self._finish(keys)
 
@@ -254,25 +253,31 @@ class Live:
                 self.state.drop_retry(row["id"])
                 self._report(run, group, decision)
                 if decision.reason == "sent":
-                    photos = await self._photos(run, group)
-                    await self._deliver(run, group, decision.detail, missed, photos)
+                    files = await self._attachments(run, group, {})
+                    await self._deliver(run, group, decision, missed, files)
         self.state.commit()
 
-    async def _photos(self, run: BotRun, group: Group) -> list:
-        if not any(m.has_media for m in group.messages):
+    async def _attachments(self, run: BotRun, group: Group, downloads: dict) -> list:
+        """What this scheme's card shows above it: photos, animations, files."""
+        card = run.config.card
+        wanted = (run.config.max_photos if card.photos else 0, 3 if card.gifs else 0,
+                  3 if card.files else 0)
+        if not any(m.has_media for m in group.messages) or not any(wanted):
             return []
-        try:
-            return await self.source.photos(group.first.chat_id, group.msg_ids,
-                                            run.config.max_photos)
-        except Exception as e:  # the card matters more than its photos
-            self.say(f"Фото не скачались: {type(e).__name__}")
-            return []
+        if wanted not in downloads:
+            try:
+                downloads[wanted] = await self.source.attachments(
+                    group.first.chat_id, group.msg_ids, *wanted)
+            except Exception as e:  # the card matters more than its pictures
+                self.say(f"Вложения не скачались: {type(e).__name__}")
+                downloads[wanted] = []
+        return downloads[wanted]
 
-    async def _deliver(self, run: BotRun, group: Group, title: str, missed: bool,
-                       photos: list) -> None:
+    async def _deliver(self, run: BotRun, group: Group, decision: Decision, missed: bool,
+                       files: list) -> None:
         try:
-            if not await run.outbox.deliver(group, title, photos[:run.config.max_photos],
-                                            missed):
+            if not await run.outbox.deliver(group, decision.detail, files, missed,
+                                            extra=decision.values):
                 self.say("Нет связи с ботом, карточка отправится позже.")
         except BotError as e:
             self.on_event("problem", ("bot", (run.config.id, e)))

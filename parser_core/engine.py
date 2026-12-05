@@ -6,6 +6,7 @@ destination and journal.
 """
 import asyncio
 import logging
+from dataclasses import asdict
 from pathlib import Path
 
 import anthropic
@@ -17,6 +18,7 @@ from .blocks import KINDS, MODELS, OPERATORS, Block
 from .bot import Bot, BotError, BotUnavailable
 from .bot_setup import bot_username, greet, writers
 from .buttons import Buttons
+from .cards import CardSettings
 from .config import (
     KEYRING_API_KEY,
     KEYRING_BOT_TOKEN,
@@ -202,6 +204,7 @@ class Engine:
             "duplicate_check": b.duplicate_check, "ad_check": b.ad_check,
             "keywords_enabled": b.keywords_enabled, "keywords": list(b.keywords),
             "stop_words": list(b.stop_words), "blocks": [x.dump() for x in b.blocks],
+            "card": asdict(b.card),
             "has_bot": self._has_destination(b), "destination": self._describe(b),
             "sent": self.state.counts(bot_id=b.id)["sent"],
         }
@@ -255,6 +258,16 @@ class Engine:
         loaded = [_valid_block(Block.load(raw), number)
                   for number, raw in enumerate(blocks, 1)]
         bot.blocks[:] = loaded  # the running funnel holds this very list
+        self._save_bots()
+        self.emit("bots")
+
+    async def set_card(self, bot_id: str, values: dict) -> None:
+        """Saves how the scheme's card looks: the template and what goes above it."""
+        bot = self._bot(bot_id)
+        card = CardSettings(**{**asdict(bot.card), **values})
+        if not card.template.strip():
+            raise UserError("Напишите, что будет в карточке.")
+        bot.card = card  # the outbox reads it from the scheme on every card
         self._save_bots()
         self.emit("bots")
 
@@ -390,7 +403,8 @@ class Engine:
     def _connect_outbox(self, bot: BotConfig) -> None:
         outbox = self.outboxes.get(bot.id)
         if outbox is None:
-            outbox = self.outboxes[bot.id] = Outbox(None, self.state, 0, bot.max_photos, bot.id)
+            outbox = self.outboxes[bot.id] = Outbox(None, self.state, 0, bot.max_photos, bot.id,
+                                                    bot)
         if self._has_destination(bot):
             token = self.secrets.get(bot.token_key)
             # bots that share a token share the connection

@@ -1,4 +1,11 @@
-"""Builds the Telegram card: HTML parts and the two buttons."""
+"""Builds the Telegram card from the scheme's template: HTML parts and the two buttons.
+
+The template is plain text with marks like {{текст}} and **bold** words. A line whose marks
+all came out empty (no username, no link to the message…) disappears. Long cards are split
+into several messages; no text is cut off.
+"""
+import re
+from dataclasses import dataclass
 from datetime import datetime
 from html import escape
 
@@ -51,32 +58,127 @@ def split_text(text: str, first: int, rest: int) -> list[str]:
     return parts + [text]
 
 
-def build_card(group: Group, title: str, missed: bool = False) -> list[str]:
+CARD_MARKS = ["заголовок", "время", "автор", "ник автора", "чат", "текст", "написать человеку",
+              "перейти к сообщению", "ссылка на сообщение", "ссылка на автора", "есть фото",
+              "пометка о пропущенном"]
+LINKS = {"написать человеку": "Написать человеку", "перейти к сообщению": "Перейти к сообщению"}
+DEFAULT_TEMPLATE = """**{{заголовок}}**
+{{время}}
+{{автор}} · {{чат}}
+
+{{текст}}
+
+{{написать человеку}}
+{{перейти к сообщению}}
+{{пометка о пропущенном}}"""
+_TOKEN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}|\*\*")
+
+
+@dataclass
+class CardSettings:
+    template: str = DEFAULT_TEMPLATE
+    photos: bool = True
+    gifs: bool = True
+    files: bool = False  # heavy to download
+    buttons: bool = True  # «Не заказ» and «Реклама»
+
+
+def card_values(group: Group, title: str, missed: bool = False,
+                extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Plain values for the marks; the two link marks hold their addresses."""
     m = group.first
-    title = " ".join(title.split())[:100] or "Новый заказ"
-    date = datetime.fromtimestamp(m.date).strftime("%d.%m.%Y %H:%M")
-    who = f"{m.author_name[:100] or 'Автор не указан'} · {m.chat_title[:100]}"
-    head = f"<b>{escape(title)}</b>\n{date}\n{escape(who)}\n\n"
-    head_length = utf16_len(f"{title}\n{date}\n{who}\n\n")
+    return {
+        "заголовок": " ".join(title.split())[:100] or "Новый заказ",
+        "время": datetime.fromtimestamp(m.date).strftime("%d.%m.%Y %H:%M"),
+        "автор": m.author_name[:100],
+        "ник автора": f"@{m.author_username}" if m.author_username else "",
+        "чат": m.chat_title[:100],
+        "текст": group.text,
+        "написать человеку": author_link(m) or "",
+        "перейти к сообщению": message_link(m) or "",
+        "ссылка на сообщение": message_link(m) or "",
+        "ссылка на автора": author_link(m) or "",
+        "есть фото": "да" if any(x.has_media for x in group.messages) else "нет",
+        "пометка о пропущенном": MISSED_NOTE if missed else "",
+        **(extra or {}),
+    }
 
-    links = [(label, url) for label, url in (("Написать человеку", author_link(m)),
-                                             ("Перейти к сообщению", message_link(m))) if url]
-    visible = [label for label, _ in links]
-    html = [f'<a href="{escape(url)}">{label}</a>' for label, url in links]
-    if missed:
-        visible.append(MISSED_NOTE)
-        html.append(MISSED_NOTE)
-    tail = "\n\n" + "\n".join(html) if html else ""
-    tail_length = utf16_len("\n\n" + "\n".join(visible)) if visible else 0
 
-    bodies = split_text(group.text, LIMIT - head_length, LIMIT)
-    used = utf16_len(bodies[-1]) + (head_length if len(bodies) == 1 else 0)
-    if used + tail_length > LIMIT:
-        bodies.append("")
-    parts = [escape(body) for body in bodies]
-    parts[0] = head + parts[0]
-    parts[-1] = (parts[-1] + tail).strip()
-    return parts
+def segments(template: str, values: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(kind, visible text, address): kind is "plain", "bold" or "link"."""
+    result: list[tuple[str, str, str]] = []
+    lines: list[list[tuple[str, str, str]]] = []
+    for line in template.split("\n"):
+        pieces, bold, marks, filled, position = [], False, 0, 0, 0
+        for found in _TOKEN.finditer(line):
+            if found.start() > position:
+                pieces.append(("bold" if bold else "plain", line[position:found.start()], ""))
+            position = found.end()
+            if found.group(0) == "**":
+                bold = not bold
+                continue
+            key = found.group(1).strip().lower()
+            value = str(values.get(key, "")).strip()
+            marks += 1
+            if not value:
+                continue
+            filled += 1
+            if key in LINKS:
+                pieces.append(("link", LINKS[key], value))
+            else:
+                pieces.append(("bold" if bold else "plain", value, ""))
+        if position < len(line):
+            pieces.append(("bold" if bold else "plain", line[position:], ""))
+        if marks and not filled:
+            continue  # nothing to show here: no username, no link…
+        lines.append(pieces)
+    blank = True
+    for pieces in lines:
+        empty = not any(text.strip() for _, text, _ in pieces)
+        if empty and blank:
+            continue  # at most one empty line in a row, none at the top
+        if result:
+            result.append(("plain", "\n", ""))
+        result.extend(pieces if not empty else [])
+        blank = empty
+    while result and not result[-1][1].strip():
+        result.pop()
+    return result
+
+
+def _html(kind: str, text: str, url: str) -> str:
+    if kind == "link":
+        return f'<a href="{escape(url)}">{escape(text)}</a>'
+    return f"<b>{escape(text)}</b>" if kind == "bold" and text.strip() else escape(text)
+
+
+def build_card(group: Group, title: str, missed: bool = False, template: str | None = None,
+               extra: dict[str, str] | None = None) -> list[str]:
+    """HTML messages of at most LIMIT visible characters each."""
+    pieces = segments(template or DEFAULT_TEMPLATE, card_values(group, title, missed, extra))
+    if not any(text.strip() for _, text, _ in pieces):
+        pieces = [("plain", group.text or title, "")]  # the template showed nothing
+    parts: list[list[tuple[str, str, str]]] = [[]]
+    used = 0
+    for kind, text, url in pieces:
+        size = utf16_len(text)
+        if used + size <= LIMIT:
+            parts[-1].append((kind, text, url))
+            used += size
+            continue
+        if kind == "link" or LIMIT - used < 100:
+            parts.append([])
+            used = 0
+            if kind == "link" or size <= LIMIT:
+                parts[-1].append((kind, text, url))
+                used = size
+                continue
+        chunks = split_text(text, LIMIT - used, LIMIT)
+        parts[-1].append((kind, chunks[0], url))
+        for chunk in chunks[1:]:
+            parts.append([(kind, chunk, url)])
+        used = utf16_len(chunks[-1])
+    return [html for part in parts if (html := "".join(_html(*p) for p in part).strip())]
 
 
 def keyboard(card_id: int) -> dict:
