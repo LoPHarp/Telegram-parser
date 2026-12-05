@@ -101,6 +101,7 @@ class TelegramSource:
     def __init__(self, client: TelegramClient):
         self.client = client
         self._chats: dict[int, Chat] = {}  # by bare id
+        self._handler = None
 
     async def chats(self) -> list[Chat]:
         """All groups and channels of the account. Also fills Telethon's entity cache."""
@@ -141,17 +142,28 @@ class TelegramSource:
         return photos
 
     def listen(self, chats: list[Chat], callback) -> None:
+        """Replaces the previous list of chats, if there was one."""
         by_id = {c.id: c for c in chats}
 
         async def handler(event):
             if chat := by_id.get(event.chat_id):
                 callback(await self._convert(event.message, chat))
 
+        if self._handler:
+            self.client.remove_event_handler(self._handler)
+        self._handler = handler
         self.client.add_event_handler(
             handler, events.NewMessage(chats=list(by_id), incoming=True))
 
     async def logged_in(self) -> bool:
         return await patiently(self.client.get_me) is not None
+
+    async def account_name(self) -> str:
+        return utils.get_display_name(await patiently(self.client.get_me))
+
+    def closed(self) -> bool:
+        """Telethon gave up (for example, the login was revoked from the phone)."""
+        return not self.client.is_connected()
 
     def online(self) -> bool:
         sender = getattr(self.client, "_sender", None)

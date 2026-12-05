@@ -1,0 +1,109 @@
+"""Graphite and bronze, as in docs/design."""
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+
+BG = "#202022"
+SIDE = "#2a2a2c"
+CARD = "#2a2a2c"
+RAISED = "#36363a"
+LINE = "#3a3a3e"
+TEXT = "#fbebdd"
+MUTED = "#b9a797"
+FAINT = "#938a82"
+BRONZE = "#b3814e"
+BRONZE_HOVER = "#c4925e"
+BRONZE_DOWN = "#9c6f41"
+GREEN = "#50ee77"
+YELLOW = "#f0c24b"
+RED = "#ef6a5a"
+
+STYLE = f"""
+* {{ color: {TEXT}; outline: none; }}
+QWidget#window, QWidget#page, QWidget#wizard {{ background: {BG}; }}
+QWidget#side {{ background: {SIDE}; }}
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+QLabel {{ background: transparent; }}
+QLabel[kind="status"] {{ font-size: 40px; }}
+QLabel[kind="title"] {{ font-size: 32px; }}
+QLabel[kind="section"] {{ font-size: 25px; }}
+QLabel[kind="number"] {{ font-size: 56px; }}
+QLabel[kind="caption"] {{ font-size: 22px; }}
+QLabel[kind="order"] {{ font-size: 21px; font-weight: 600; }}
+QLabel[kind="strong"] {{ font-size: 18px; font-weight: 600; }}
+QLabel[kind="text"] {{ font-size: 17px; }}
+QLabel[kind="muted"] {{ font-size: 16px; color: {MUTED}; }}
+QLabel[kind="faint"] {{ font-size: 15px; color: {FAINT}; }}
+QLabel[kind="error"] {{ font-size: 16px; color: {RED}; }}
+QLabel[kind="warn"] {{ font-size: 17px; color: {YELLOW}; }}
+QLabel[kind="good"] {{ font-size: 16px; color: {GREEN}; }}
+QLabel[kind="brand"] {{ font-size: 20px; }}
+QFrame#card {{ background: {CARD}; border-radius: 12px; }}
+QFrame#card[hover="true"]:hover {{ background: {RAISED}; }}
+QFrame#qr {{ background: white; border-radius: 12px; }}
+QPushButton {{ font-size: 18px; border-radius: 10px; padding: 11px 24px; border: none;
+               background: {RAISED}; }}
+QPushButton:hover {{ background: #434348; }}
+QPushButton:pressed {{ background: {LINE}; }}
+QPushButton:focus {{ border: 2px solid {BRONZE}; padding: 9px 22px; }}
+QPushButton:disabled {{ color: {FAINT}; background: {CARD}; }}
+QPushButton[kind="main"] {{ background: {BRONZE}; color: #fffaf4; }}
+QPushButton[kind="main"]:hover {{ background: {BRONZE_HOVER}; }}
+QPushButton[kind="main"]:pressed {{ background: {BRONZE_DOWN}; }}
+QPushButton[kind="main"]:focus {{ border: 2px solid {TEXT}; }}
+QPushButton[kind="main"]:disabled {{ background: #5b4a38; color: {MUTED}; }}
+QPushButton[kind="big"] {{ background: {BRONZE}; color: #fffaf4; font-size: 23px;
+                           padding: 16px 36px; }}
+QPushButton[kind="big"]:hover {{ background: {BRONZE_HOVER}; }}
+QPushButton[kind="big"]:pressed {{ background: {BRONZE_DOWN}; }}
+QPushButton[kind="big"]:focus {{ border: 2px solid {TEXT}; padding: 14px 34px; }}
+QPushButton[kind="small"] {{ font-size: 16px; padding: 8px 16px; }}
+QPushButton[kind="small"]:focus {{ border: 2px solid {BRONZE}; padding: 6px 14px; }}
+QPushButton[kind="link"] {{ background: transparent; color: {MUTED}; font-size: 17px;
+                            padding: 8px 4px; }}
+QPushButton[kind="link"]:hover {{ color: {TEXT}; }}
+QPushButton[kind="link"]:focus {{ border: none; color: {TEXT}; padding: 8px 4px; }}
+QPushButton[kind="tab"] {{ background: transparent; font-size: 17px; padding: 9px 18px;
+                           color: {MUTED}; }}
+QPushButton[kind="tab"]:checked {{ background: {RAISED}; color: {TEXT}; }}
+QPushButton[kind="tab"]:hover {{ color: {TEXT}; }}
+QPushButton[kind="tab"]:focus {{ border: none; padding: 9px 18px; }}
+QPushButton[kind="chip"] {{ font-size: 16px; padding: 7px 14px; border-radius: 16px; }}
+QPushButton[kind="chip"]:focus {{ border: none; padding: 7px 14px; }}
+QPushButton[kind="nav"] {{ background: transparent; text-align: left; font-size: 20px;
+                           padding: 15px 20px; border-radius: 8px; }}
+QPushButton[kind="nav"]:hover {{ background: #303034; }}
+QPushButton[kind="nav"]:checked {{ background: #363639; }}
+QPushButton[kind="nav"]:focus {{ border: none; padding: 15px 20px; }}
+QLineEdit, QPlainTextEdit, QSpinBox {{ background: {BG}; border: 1px solid {LINE};
+    border-radius: 10px; padding: 11px 14px; font-size: 18px;
+    selection-background-color: {BRONZE}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{ border: 1px solid {BRONZE}; }}
+QLineEdit[kind="search"] {{ background: {CARD}; border: 1px solid {CARD}; }}
+QLineEdit[kind="search"]:focus {{ border: 1px solid {BRONZE}; }}
+QSpinBox::up-button, QSpinBox::down-button {{ width: 0; }}
+QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {LINE}; border-radius: 4px; min-height: 40px; }}
+QScrollBar::handle:vertical:hover {{ background: {FAINT}; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page
+    {{ background: none; height: 0; }}
+QMenu {{ background: {CARD}; border: 1px solid {LINE}; padding: 6px; font-size: 15px; }}
+QMenu::item {{ padding: 8px 22px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {RAISED}; }}
+QToolTip {{ background: {RAISED}; border: 1px solid {LINE}; padding: 4px; }}
+"""
+
+
+def apply(app) -> None:
+    app.setStyle("Fusion")
+    family = next((f for f in ("Segoe UI", "Noto Sans", "DejaVu Sans")
+                   if f in QFontDatabase.families()), app.font().family())
+    font = QFont(family)
+    font.setPixelSize(17)
+    app.setFont(font)
+    palette = QPalette()
+    for role, color in ((QPalette.Window, BG), (QPalette.Base, BG), (QPalette.Text, TEXT),
+                        (QPalette.WindowText, TEXT), (QPalette.Button, RAISED),
+                        (QPalette.ButtonText, TEXT), (QPalette.PlaceholderText, FAINT),
+                        (QPalette.Highlight, BRONZE)):
+        palette.setColor(role, QColor(color))
+    app.setPalette(palette)
+    app.setStyleSheet(STYLE)

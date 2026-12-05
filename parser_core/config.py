@@ -12,7 +12,7 @@ KEYRING_BOT_TOKEN = "bot_token"
 KEYRING_SESSION = "telegram_session"
 
 DEFAULT_CREW = (
-    "Строительная бригада на Кипре. Берёт любые ремонтные, строительные и монтажные работы "
+    "Берём любые ремонтные, строительные и монтажные работы "
     "любого размера: от мелкого ремонта до дома под ключ."
 )
 
@@ -28,6 +28,7 @@ class Config:
     max_phones: int = 2
     keywords_enabled: bool = False  # off: any unforeseen word would lose an order
     keywords: list[str] = field(default_factory=lambda: list(KEYWORDS))
+    stop_words: list[str] = field(default_factory=list)  # a message with one is ignored
     ad_patterns: list[str] = field(default_factory=lambda: list(AD_PATTERNS))
     crew_description: str = DEFAULT_CREW
     haiku_model: str = "claude-haiku-5-5"
@@ -40,6 +41,7 @@ class Config:
     chats: list[int] = field(default_factory=list)  # chats to listen to
     catch_up: bool = True  # read what arrived while the computer was off
     catch_up_hours: int = 24
+    keep_awake: bool = True  # do not let the computer fall asleep
     # USD per million tokens: input, output, cache read, cache write
     prices: dict = field(default_factory=lambda: {
         "haiku": [0.10, 0.50, 0.01, 0.125],
@@ -74,6 +76,20 @@ def update_config(path: Path | str, **values) -> None:
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     _write_private(path, data | values)
+
+
+class Secrets:
+    """The system password storage."""
+
+    def get(self, name: str) -> str | None:
+        import keyring
+
+        return keyring.get_password(KEYRING_SERVICE, name)
+
+    def set(self, name: str, value: str) -> None:
+        import keyring
+
+        keyring.set_password(KEYRING_SERVICE, name, value)
 
 
 def get_bot_token() -> str | None:

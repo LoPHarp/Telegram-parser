@@ -42,7 +42,7 @@ async def run_bot_test(config: Config, db: Path) -> None:
         outbox = Outbox(bot, state, config.bot_chat_id, config.max_photos)
         first = await outbox.deliver(
             _order(1, "Проверка. Нужен мастер положить плитку в ванной.\n"
-                      "Лимассол, 5 кв. м, бюджет 1500.", username),
+                      "Центр, 5 кв. м, бюджет 1500.", username),
             "Проверка: плитка в ванной", photos=[_png((176, 124, 74)), _png((60, 62, 68))])
         second = await outbox.deliver(
             _order(2, "Проверка. Потек бойлер, нужен кто-то сегодня.", ""),

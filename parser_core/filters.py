@@ -9,8 +9,14 @@ class Filters:
     def __init__(self, config: Config, state: State):
         self.config = config
         self.state = state
-        self.keywords = stem_pattern(config.keywords, prefixes=True)
-        self.ads = stem_pattern(config.ad_patterns)
+        self.reload()
+
+    def reload(self) -> None:
+        """Call after the word lists in the config have changed."""
+        self.keywords = stem_pattern(self.config.keywords, prefixes=True)
+        self.ads = stem_pattern(self.config.ad_patterns)
+        # «кот» must not ignore «котёл»
+        self.stops = stem_pattern(self.config.stop_words, whole_up_to=3)
 
     def check(self, group: Group) -> tuple[str, str] | None:
         """None means the message goes on to the AI stages."""
@@ -25,6 +31,8 @@ class Filters:
             return "duplicate", ""
         if self.state.is_blocked(first.author_id):
             return "blacklist", ""
+        if stop := self.stop_word(text):
+            return "stop_word", stop
         if ad := self.ad_reason(text):
             return "ad_pattern", ad
         if not self.has_keywords(text):
@@ -37,7 +45,12 @@ class Filters:
         short = len(normalize(text)) < self.config.short_text_chars
         author = (group.first.author_id or "") if short else ""
         ttl = self.config.duplicate_hours * 3600
-        return self.state.is_duplicate(text_hash(text, author), group.first.date, ttl)
+        owner = f"{group.first.chat_id}/{group.first.msg_id}"
+        return self.state.is_duplicate(text_hash(text, author), group.first.date, ttl, owner)
+
+    def stop_word(self, text: str) -> str:
+        found = self.stops.search(normalize(text)) if self.stops else None
+        return found.group(0) if found else ""
 
     def ad_reason(self, text: str) -> str:
         if self.ads and (found := self.ads.search(normalize(text))):

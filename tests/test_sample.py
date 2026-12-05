@@ -7,7 +7,7 @@ from parser_core.config import Config
 from parser_core.measure import measure_free, read_labels
 from test_reading import raw, write_export
 
-TEXTS = ["нужен электрик в Лимассоле", "Предлагаем ремонт под ключ", "доброе утро всем!",
+TEXTS = ["нужен электрик в центре", "Предлагаем ремонт под ключ", "доброе утро всем!",
          "ищу кого-то посидеть с котом", "ок", "=нужен ремонт крыши"]
 
 

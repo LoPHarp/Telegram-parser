@@ -31,14 +31,20 @@ def single_instance():
         yield
 
 
-def set_api(config_path: Path) -> None:
-    api_id = getpass.getpass("api_id (число с my.telegram.org, ввод не виден): ").strip()
-    api_hash = getpass.getpass("api_hash (ввод не виден): ").strip()
+def check_api(api_id: str, api_hash: str) -> tuple[int, str]:
+    api_id, api_hash = api_id.strip(), api_hash.strip()
     if not api_id.isdigit():
         raise ValueError("api_id должен быть числом")
     if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
         raise ValueError("api_hash должен состоять из 32 букв и цифр, проверьте копирование")
-    update_config(config_path, api_id=int(api_id), api_hash=api_hash)
+    return int(api_id), api_hash
+
+
+def set_api(config_path: Path) -> None:
+    api_id, api_hash = check_api(
+        getpass.getpass("api_id (число с my.telegram.org, ввод не виден): "),
+        getpass.getpass("api_hash (ввод не виден): "))
+    update_config(config_path, api_id=api_id, api_hash=api_hash)
     print("Сохранено. Теперь вход: python -m parser_core login")
 
 
@@ -55,7 +61,41 @@ def qr_text(url: str) -> str:
         for top, bottom in zip(matrix[::2], matrix[1::2]))
 
 
+async def qr_login(client, show_qr, ask_password) -> None:
+    """show_qr(url) is called for every fresh code; ask_password(wrong) is a coroutine."""
+    try:
+        qr = await client.qr_login()
+    except ApiIdInvalidError:
+        raise ValueError("Telegram не принял api_id и api_hash. Введите их ещё раз.") from None
+    while True:
+        show_qr(qr.url)
+        try:
+            await qr.wait()
+            return
+        except asyncio.TimeoutError:
+            await qr.recreate()
+        except SessionPasswordNeededError:
+            break
+    wrong = False
+    while True:
+        try:
+            await client.sign_in(password=await ask_password(wrong))
+            return
+        except PasswordHashInvalidError:
+            wrong = True
+
+
 async def login(config: Config) -> None:
+    def show_qr(url: str) -> None:
+        print("\nВ телефоне: Настройки → Устройства → Подключить устройство, "
+              "и наведите камеру на код. Код обновляется сам.\n")
+        print(qr_text(url), flush=True)
+
+    async def ask_password(wrong: bool) -> str:
+        if wrong:
+            print("Пароль не подошёл, попробуйте ещё раз.")
+        return getpass.getpass("Облачный пароль Telegram (2FA, ввод не виден): ")
+
     saved = get_session()
     client = make_client(config, saved or "")
     await client.connect()
@@ -63,38 +103,11 @@ async def login(config: Config) -> None:
         if saved and await client.is_user_authorized():
             print("Вы уже вошли. Дальше: python -m parser_core chats")
             return
-        try:
-            qr = await client.qr_login()
-        except ApiIdInvalidError:
-            raise ValueError("Telegram не принял api_id и api_hash. "
-                             "Выполните set-api ещё раз.") from None
-        while True:
-            print("\nВ телефоне: Настройки → Устройства → Подключить устройство, "
-                  "и наведите камеру на код.\n")
-            print(qr_text(qr.url), flush=True)
-            try:
-                await qr.wait()
-                break
-            except asyncio.TimeoutError:
-                await qr.recreate()
-                print("\nКод устарел, вот новый.")
-            except SessionPasswordNeededError:
-                await _enter_password(client)
-                break
+        await qr_login(client, show_qr, ask_password)
         set_session(client.session.save())
         print("Вход выполнен. Дальше: python -m parser_core chats")
     finally:
         await client.disconnect()
-
-
-async def _enter_password(client) -> None:
-    while True:
-        password = getpass.getpass("Облачный пароль Telegram (2FA, ввод не виден): ")
-        try:
-            await client.sign_in(password=password)
-            return
-        except PasswordHashInvalidError:
-            print("Пароль не подошёл, попробуйте ещё раз.")
 
 
 def parse_choice(answer: str, count: int) -> list[int]:

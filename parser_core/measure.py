@@ -39,6 +39,8 @@ def free_verdict(filters: Filters, text: str) -> str | None:
     """Text-only stages. Duplicates and blacklist depend on history, not on text."""
     if len(text) < filters.config.min_length:
         return "too_short"
+    if filters.stop_word(text):
+        return "stop_word"
     if filters.ad_reason(text):
         return "ad_pattern"
     if not filters.has_keywords(text):
@@ -62,7 +64,7 @@ def measure_free(rows: list, config: Config) -> list[str]:
     filters = Filters(config, State())
     verdicts = {r[0]: free_verdict(filters, r[1]) for r in rows}
     lines = []
-    for code in ("too_short", "ad_pattern", "no_keywords"):
+    for code in ("too_short", "stop_word", "ad_pattern", "no_keywords"):
         passed = {i for i, v in verdicts.items() if v != code}
         lines.append(report(f"этап {code} отдельно", rows, passed))
     lines.append(report("все бесплатные вместе", rows,

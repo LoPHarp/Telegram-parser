@@ -22,10 +22,12 @@ class Outbox:
         self._lock = asyncio.Lock()  # a retry must not send a card that is on its way
 
     async def deliver(self, group: Group, title: str, photos: Sequence[bytes] = (),
-                      missed: bool = False) -> bool:
+                      missed: bool = False, mark: str = "") -> bool:
         """Saves the card first, so it survives a lost connection. True if it went out."""
         async with self._lock:
             card_id = self.state.add_card(group, json.dumps(build_card(group, title, missed)))
+            if mark:
+                self.state.mark(card_id, mark)
             self.state.commit()
             return await self._send(card_id, photos)
 

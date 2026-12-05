@@ -1,0 +1,77 @@
+"""Line icons drawn in code, so no picture files are needed."""
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+from . import theme
+
+_SHAPES = {
+    "brand": '<path d="M9 19.5 5 21l.8-3.6H5a2.5 2.5 0 0 1-2.5-2.5v-9A2.5 2.5 0 0 1 5 3.4h13'
+             'a2.5 2.5 0 0 1 2.5 2.5v4"/><circle cx="16" cy="15" r="4"/><path d="m19 18 3 3"/>',
+    "home": '<path d="M3.5 11 12 3.5l8.5 7.5"/><path d="M5.5 9.5V20h4.2v-5.5h4.6V20h4.2V9.5"/>',
+    "chats": '<path d="M5 4h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8.500l-3.500 3v-3a2 2 0 0 1-2-2V6'
+             'a2 2 0 0 1 2-2Z"/><path d="M19 9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2v2.500L16 18h-4"/>',
+    "journal": '<rect x="4.500" y="3" width="15" height="18" rx="2.500"/>'
+               '<path d="M8 8h1.500M8 12h1.500M8 16h1.500M12 8h4M12 12h4M12 16h4"/>',
+    "words": '<path d="M4 18 9 6l5 12M5.800 14h6.400"/><circle cx="18" cy="15" r="3"/>'
+             '<path d="M21 12v6"/>',
+    "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.1'
+                'a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-2.900 1.200V21a2 2 0 0 1-4 0v-.1'
+                'a1.700 1.700 0 0 0-2.900-1.200l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0'
+                '-1.200-2.900H3a2 2 0 0 1 0-4h.1a1.700 1.700 0 0 0 1.200-2.900l-.1-.1a2 2 0 1 1 2.800'
+                '-2.800l.1.1a1.700 1.700 0 0 0 2.900-1.200V3a2 2 0 0 1 4 0v.1a1.700 1.700 0 0 0 2.900'
+                ' 1.200l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0 1.200 2.900h.1a2 2 0 0 1 0'
+                ' 4h-.1a1.700 1.700 0 0 0-1.500 1Z"/>',
+    "pause": '<rect x="6" y="4.500" width="3.600" height="15" rx="1.500"/>'
+             '<rect x="14.400" y="4.500" width="3.600" height="15" rx="1.500"/>',
+    "play": '<path d="M7.500 4.800v14.400a.8.8 0 0 0 1.200.7l11.300-7.200a.8.8 0 0 0 0-1.400L8.700 4.100'
+            'a.8.8 0 0 0-1.200.7Z"/>',
+    "search": '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>',
+    "back": '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+    "next": '<path d="m9 5 7 7-7 7"/>',
+    "check": '<path d="m4.500 12.500 5 5 10-11"/>',
+}
+
+
+def pixmap(name: str, size: int = 24, color: str = theme.TEXT, ratio: float = 2) -> QPixmap:
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+           f'stroke="{color}" stroke-width="1.6" stroke-linecap="round" '
+           f'stroke-linejoin="round">{_SHAPES[name]}</svg>')
+    picture = QPixmap(round(size * ratio), round(size * ratio))
+    picture.fill(Qt.transparent)
+    painter = QPainter(picture)
+    QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    painter.end()
+    picture.setDevicePixelRatio(ratio)
+    return picture
+
+
+def icon(name: str, color: str = theme.TEXT, size: int = 24) -> QIcon:
+    return QIcon(pixmap(name, size, color))
+
+
+def app_icon(dot: str | None = None) -> QIcon:
+    """The program's icon; `dot` adds a coloured status dot for the tray."""
+    result = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        picture = QPixmap(size, size)
+        picture.fill(Qt.transparent)
+        painter = QPainter(picture)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(theme.BG))
+        painter.drawRoundedRect(QRectF(0, 0, size, size), size * 0.22, size * 0.22)
+        inner = round(size * 0.74)
+        offset = (size - inner) // 2
+        painter.drawPixmap(offset, offset, pixmap("brand", inner, theme.BRONZE_HOVER, 1))
+        if dot:
+            radius = size * 0.36
+            painter.setBrush(QColor(theme.BG))
+            painter.drawEllipse(QRectF(size - radius, size - radius, radius, radius))
+            painter.setBrush(QColor(dot))
+            gap = radius * 0.14
+            painter.drawEllipse(QRectF(size - radius + gap, size - radius + gap,
+                                       radius - 2 * gap, radius - 2 * gap))
+        painter.end()
+        result.addPixmap(picture)
+    return result

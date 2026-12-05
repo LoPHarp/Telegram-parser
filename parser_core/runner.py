@@ -10,7 +10,7 @@ from .bot import Bot, BotError
 from .buttons import Buttons
 from .config import Config, get_bot_token, get_session
 from .delivery import Outbox
-from .live import LOGIN_LOST, Live
+from .live import LOGIN_LOST, Live, LoginLost
 from .pipeline import Pipeline
 from .state import State
 from .telegram import TelegramSource, make_client
@@ -34,12 +34,12 @@ async def run_listen(config: Config, ai: AI, db: Path) -> None:
     db.parent.mkdir(parents=True, exist_ok=True)
     with single_instance():
         client = make_client(config, session)
-        state, bot = State(db), Bot(token)
+        state, bot = State(db, keep_payload=True), Bot(token)
         tasks = []
         try:
             await client.connect()
             if not await client.is_user_authorized():
-                raise ValueError(LOGIN_LOST)
+                raise LoginLost(LOGIN_LOST)
             outbox = Outbox(bot, state, config.bot_chat_id, config.max_photos)
             live = Live(config, state, TelegramSource(client), Pipeline(config, state, ai),
                         outbox, say=lambda text: print(text, flush=True))
@@ -50,7 +50,7 @@ async def run_listen(config: Config, ai: AI, db: Path) -> None:
             for task in done:
                 task.result()
         except (UnauthorizedError, AuthKeyDuplicatedError):
-            raise ValueError(LOGIN_LOST) from None
+            raise LoginLost(LOGIN_LOST) from None
         finally:
             for task in tasks:
                 task.cancel()

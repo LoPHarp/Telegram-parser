@@ -1,6 +1,10 @@
 # Real people's messages: never commit
 testdata/
 
+# Local notes and plans, not for the repository
+CLAUDE.md
+docs/
+
 # Secrets and local state
 config.json
 .env

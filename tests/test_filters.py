@@ -6,7 +6,7 @@ from parser_core.filters import Filters
 from parser_core.state import State
 
 DAY = 86400
-LONG = "Нужен мастер положить плитку в ванной и туалете, Лимассол, пишите в личку"
+LONG = "Нужен мастер положить плитку в ванной и туалете, центр, пишите в личку"
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def test_orders_pass_free_stages(filters, text):
 
 @pytest.mark.parametrize("text", [
     "Предлагаем ремонт квартир под ключ", "Наша бригада выполняет отделку, скидки!",
-    "We offer plumbing services in Limassol",
+    "We offer plumbing services in your city",
     "Ремонт https://a.com https://b.com https://c.com",
     "Ремонт, тел. 99 123 456 или +357 96 765432",
 ])
@@ -67,14 +67,14 @@ def test_same_post_in_two_chats_gives_one_card(filters):
 
 def test_duplicates_are_forgotten_after_a_day(filters):
     assert reason(filters, group(LONG, date=0)) is None
-    assert reason(filters, group(LONG, date=DAY - 1)) == "duplicate"
-    assert reason(filters, group(LONG, date=DAY)) is None
+    assert reason(filters, group(LONG, date=DAY - 1, msg_id=2)) == "duplicate"
+    assert reason(filters, group(LONG, date=DAY, msg_id=3)) is None
 
 
 def test_short_phrase_is_a_duplicate_only_for_the_same_author(filters):
     assert reason(filters, group("нужен электрик", author="user1")) is None
     assert reason(filters, group("нужен электрик", author="user2")) is None
-    assert reason(filters, group("Нужен электрик!", author="user1")) == "duplicate"
+    assert reason(filters, group("Нужен электрик!", author="user1", msg_id=2)) == "duplicate"
 
 
 def test_blacklist(filters):
@@ -95,3 +95,13 @@ def test_config_roundtrip_and_typos(tmp_path):
                                   "надо перекрасить фасад", "потрібно відшліфувати підлогу"])
 def test_keywords_are_found_after_verb_prefixes(text):
     assert Filters(Config(keywords_enabled=True), State()).has_keywords(text)
+
+
+def test_ignored_words_and_phrases():
+    filters = Filters(Config(stop_words=["няня", "ищу работу", "кот"]), State())
+    assert reason(filters, group("Нужна НЯНЯ на вечер")) == "stop_word"
+    assert reason(filters, group("Ищу   работу сварщиком")) == "stop_word"
+    assert reason(filters, group("Ищу мастера, есть работа на день")) is None
+    assert reason(filters, group("Потерялся кот, помогите")) == "stop_word"
+    assert reason(filters, group("Потёк котёл, нужен мастер")) is None
+    assert Filters(Config(), State()).stop_word("что угодно") == ""

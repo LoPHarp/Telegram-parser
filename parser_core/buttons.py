@@ -18,12 +18,13 @@ def _can_block(card) -> bool:
 
 class Buttons:
     def __init__(self, bot: Bot, state: State, chat_id: int, outbox: Outbox | None = None,
-                 on_mark=lambda card, kind: None):
+                 on_mark=lambda card, kind: None, on_poll=lambda: None):
         self.bot = bot
         self.state = state
         self.chat_id = chat_id
         self.outbox = outbox
         self.on_mark = on_mark
+        self.on_poll = on_poll  # the bot answered
         self.offset = 0
 
     async def listen(self, pause: float = 5) -> None:
@@ -33,6 +34,7 @@ class Buttons:
                 if self.outbox:
                     await self.outbox.flush()
                 await self.poll()
+                self.on_poll()
             except BotUnavailable as e:
                 log.warning("bot unavailable: %s", e)
                 await asyncio.sleep(pause)
@@ -62,7 +64,7 @@ class Buttons:
         if card:
             self.state.mark(card["id"], kind)
             if blocked := kind == "ad" and _can_block(card):
-                self.state.block(card["author_id"])
+                self.state.block(card["author_id"], card["author_name"] or "")
             self.state.commit()
             self.on_mark(card, KINDS[kind])
         text = ANSWERS.get(kind) if card else "Эта карточка уже не найдена"

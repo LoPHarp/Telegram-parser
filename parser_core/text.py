@@ -34,7 +34,7 @@ def _looks_like_phone(candidate: str) -> bool:
         return len(digits) >= 10  # 0XX XXX XX XX
     if digits.startswith("357"):
         return len(digits) == 11
-    # Cyprus numbers are 8 digits; "1500 - 2000" starts with other digits or is spaced out.
+    # Local numbers are 8 digits; "1500 - 2000" starts with other digits or is spaced out.
     return len(digits) == 8 and digits[:2] in ("22", "23", "24", "25", "26", "94", "95",
                                                 "96", "97", "99") and " - " not in candidate
 
@@ -46,11 +46,17 @@ _PREFIXES = ("пере", "пред", "обо", "отъ", "воз", "вос", "р
 _PREFIXED = re.compile(r"[а-яіїєґ]{4,}")  # short and English stems stay strict
 
 
-def stem_pattern(stems: list[str], prefixes: bool = False) -> re.Pattern | None:
-    """Matches any of the stems at the start of a word, optionally after verb prefixes."""
+def stem_pattern(stems: list[str], prefixes: bool = False,
+                 whole_up_to: int = 0) -> re.Pattern | None:
+    """Matches any of the stems at the start of a word, optionally after verb prefixes.
+
+    Stems of at most `whole_up_to` letters match only as whole words.
+    """
     plain, prefixed = [], []
     for stem in filter(None, map(normalize, stems)):
         part = re.escape(stem).replace(r"\ ", r"\s+")
+        if len(stem) <= whole_up_to:
+            part += r"(?!\w)"
         (prefixed if prefixes and _PREFIXED.match(stem) else plain).append(part)
     groups = []
     if plain:

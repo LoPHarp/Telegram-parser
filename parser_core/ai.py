@@ -1,5 +1,6 @@
 """Haiku and Sonnet stages."""
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import anthropic
@@ -74,6 +75,10 @@ class AIUnavailable(Exception):
 class AIConfigError(Exception):
     """Wrong key, wrong model name and the like: retrying will not help."""
 
+    def __init__(self, message: str, code: int = 0):
+        super().__init__(message)
+        self.code = code
+
 
 @dataclass
 class Verdict:
@@ -130,6 +135,7 @@ class AI:
     config: Config
     client: anthropic.AsyncAnthropic
     usage: dict = field(default_factory=lambda: {"haiku": Usage(), "sonnet": Usage()})
+    on_cost: Callable[[str, float], None] = lambda stage, dollars: None
 
     async def seeking(self, text: str) -> bool:
         response = await self._call(
@@ -185,8 +191,11 @@ class AI:
         except anthropic.APIStatusError as e:
             if e.status_code in (408, 409, 429) or e.status_code >= 500:
                 raise AIUnavailable(f"API error {e.status_code}") from e
-            raise AIConfigError(f"API error {e.status_code}: {e.message}") from e
+            raise AIConfigError(f"API error {e.status_code}: {e.message}", e.status_code) from e
         self.usage[stage].add(response.usage)
+        one = Usage()
+        one.add(response.usage)
+        self.on_cost(stage, one.cost(self.config.prices[stage]))
         return response
 
     @staticmethod

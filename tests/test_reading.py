@@ -49,12 +49,12 @@ def test_glues_one_author_until_silence():
     groups = feed(Splicer(25), [
         msg("нужен ремонт ванной", 1, 0),
         msg("чужое сообщение", 2, 5, author="user2"),
-        msg("Лимасол, 5 кв.м", 3, 20),
+        msg("центр, 5 кв.м", 3, 20),
         msg("бюджет 1500", 4, 40),
         msg("это уже другое", 5, 100),
     ])
     texts = sorted(g.text for g in groups)
-    assert "нужен ремонт ванной\nЛимасол, 5 кв.м\nбюджет 1500" in texts
+    assert "нужен ремонт ванной\nцентр, 5 кв.м\nбюджет 1500" in texts
     assert "это уже другое" in texts and len(groups) == 3
 
 

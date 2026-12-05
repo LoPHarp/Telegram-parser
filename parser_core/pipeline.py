@@ -1,6 +1,7 @@
 """The whole funnel: free filters, then Haiku, then Sonnet."""
 import asyncio
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 
 from .ai import AI, AIUnavailable, Verdict
 from .config import Config
@@ -16,11 +17,13 @@ REASONS = {
     "too_short": "Слишком короткое",
     "duplicate": "Такое уже было",
     "blacklist": "Автор в чёрном списке",
+    "stop_word": "Есть слово из списка «Игнорировать»",
     "ad_pattern": "Похоже на рекламу",
     "no_keywords": "Нет слов про ремонт и стройку",
     "ai_not_seeking": "Человек не ищет исполнителя",
     "ai_not_match": "Не подходит бригаде",
     "pending_ai": "Ждёт проверки",
+    "ai_late": "Не удалось проверить вовремя",
     "sent": "Заказ, прислан вам",
 }
 
@@ -30,6 +33,7 @@ class Decision:
     reason: str  # a funnel reason code, or "pending_ai"
     detail: str = ""
     verdict: Verdict | None = None
+    journal_id: int | None = None
 
 
 class Pipeline:
@@ -52,14 +56,21 @@ class Pipeline:
             decision = Decision("pending_ai", "ИИ не запускался")
         else:
             decision = await self._ask_ai(group.text)
-        self.state.log(group, decision.reason, decision.detail)
+        decision.journal_id = self.state.log(group, decision.reason, decision.detail,
+                                             _verdict(decision))
         return decision
 
-    async def recheck(self, group: Group) -> Decision:
+    async def recheck(self, group: Group, journal_id: int | None) -> Decision:
         """Repeats only the AI stages: the free filters already passed."""
         decision = await self._ask_ai(group.text)
         if decision.reason != "pending_ai":
-            self.state.log(group, decision.reason, decision.detail)
+            if journal_id is None:
+                journal_id = self.state.log(group, decision.reason, decision.detail,
+                                            _verdict(decision))
+            else:
+                self.state.relog(journal_id, decision.reason, decision.detail,
+                                 _verdict(decision))
+        decision.journal_id = journal_id
         return decision
 
     async def _ask_ai(self, text: str) -> Decision:
@@ -82,3 +93,9 @@ class Pipeline:
             except AIUnavailable:
                 await asyncio.sleep(delay)
         return await call(*args)
+
+
+def _verdict(decision: Decision) -> str | None:
+    if decision.verdict is None:
+        return None
+    return json.dumps(asdict(decision.verdict), ensure_ascii=False)

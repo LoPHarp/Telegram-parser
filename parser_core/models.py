@@ -1,4 +1,5 @@
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass
@@ -41,3 +42,10 @@ class Group:
     @property
     def msg_ids(self) -> list[int]:
         return [m.msg_id for m in self.messages]
+
+    def pack(self) -> str:
+        return json.dumps([asdict(m) for m in self.messages], ensure_ascii=False)
+
+    @classmethod
+    def unpack(cls, payload: str) -> "Group":
+        return cls([Message(**m) for m in json.loads(payload)])

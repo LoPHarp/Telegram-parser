@@ -46,6 +46,9 @@ class FakeSource:
     async def latest_id(self, chat):
         return self.latest
 
+    def closed(self):
+        return False
+
     async def messages_after(self, chat, last_id, since):
         for message in self.during_catch_up:
             self.push(message)
@@ -188,7 +191,7 @@ def test_broken_chat_does_not_stop_the_start():
 
 
 def channel(broadcast=False, username=None):
-    return types.Channel(id=10, title="Кипр ремонт", photo=types.ChatPhotoEmpty(),
+    return types.Channel(id=10, title="Ремонт", photo=types.ChatPhotoEmpty(),
                          date=None, broadcast=broadcast, megagroup=not broadcast,
                          username=username)
 
@@ -277,3 +280,59 @@ def test_config_with_api_hash_is_private(tmp_path):
     path.chmod(0o664)
     update_config(path, api_hash="a" * 32)
     assert path.stat().st_mode & 0o077 == 0
+
+
+def test_message_interrupted_in_the_ai_is_not_its_own_duplicate():
+    """The program is stopped while the AI thinks; the next start must still send the order."""
+    state = State()
+    state.set_last_id(10, 100)
+    live, source, _, clock = make(FakeSource(), ai=FakeAI(asyncio.CancelledError()), state=state)
+    run(live.start())
+    source.push(order())
+    with pytest.raises(asyncio.CancelledError):
+        settle(live, clock)
+    state.commit()  # the buttons or the exit save everything
+
+    again, _, outbox, clock = make(FakeSource(history=[order()]), state=state)
+    run(again.start())
+    settle(again, clock)
+    assert [ids for ids, *_ in outbox.cards] == [[101]]
+
+
+def test_chats_change_without_a_restart():
+    live, source, outbox, clock = make()
+    run(live.start())
+    source.push(order())
+    settle(live, clock)
+    live.config.chats = []
+    run(live.change_chats())
+    assert source.listened == [] and live.state.last_id(10) is None
+    live.config.chats = [CHAT_ID]
+    source.latest = 500
+    run(live.change_chats())
+    assert live.state.last_id(10) == 500  # starts afresh, no flood of old messages
+
+
+def test_retried_message_stays_one_journal_row():
+    live, source, _, clock = make(ai=FakeAI(AIUnavailable("down")))
+    run(live.start())
+    source.push(order())
+    settle(live, clock)
+    settle(live, clock, 61)
+    assert [row["reason"] for row in live.state.recent(10)] == ["sent"]
+    assert live.state.counts(0) == {"read": 1, "sent": 1, "dropped": 0}
+
+
+def test_old_database_is_upgraded(tmp_path):
+    import sqlite3
+    path = tmp_path / "state.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE hashes (hash TEXT PRIMARY KEY, first_ts INTEGER NOT NULL)")
+    db.execute("INSERT INTO hashes VALUES ('h', 100)")
+    db.execute("CREATE TABLE blacklist (author_id TEXT PRIMARY KEY)")
+    db.commit()
+    db.close()
+    state = State(path)
+    assert state.is_duplicate("h", 150, 1000, "1/1")
+    state.block("user1", "Имя")
+    assert state.blocked()[0]["author_name"] == "Имя"

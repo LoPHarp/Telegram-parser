@@ -1,0 +1,151 @@
+import time
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+
+from ..widgets import Elided, Page, button, clear, label, restyle, row, scrolled
+
+KINDS = (("all", "Все"), ("orders", "Заказы"), ("dropped", "Отсеянные"))
+
+
+class Entry(QFrame):
+    def __init__(self, page, data: dict):
+        super().__init__()
+        self.page, self.data = page, data
+        self.setObjectName("card")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(22, 16, 22, 16)
+        box.setSpacing(6)
+        moment = time.localtime(data["date"])
+        today = time.strftime("%d.%m.%Y", moment) == time.strftime("%d.%m.%Y")
+        when = time.strftime("%H:%M" if today else "%d.%m, %H:%M", moment)
+        who = " · ".join(filter(None, (when, data["author"], data["chat"])))
+        box.addWidget(Elided(who, "muted", 1))
+        self.short = Elided(data["text"] or "Без текста", "text", 2)
+        self.full = label(data["text"], "text", wrap=True)
+        self.full.hide()
+        box.addWidget(self.short)
+        box.addWidget(self.full)
+        self.reason = label(data["reason"], "good" if data["sent"] else "faint", wrap=True)
+        self.more = button("Показать целиком", "link", self._toggle)
+        self.more.setVisible("\n" in data["text"])
+        self.short.cut_changed.connect(self._cut)
+        line = QHBoxLayout()
+        line.addWidget(self.reason, 1)
+        line.addWidget(self.more)
+        if data["can_correct"]:
+            self.fix = button("Это был заказ", "small", self._correct)
+            line.addWidget(self.fix)
+        box.addLayout(line)
+
+    def _cut(self, cut: bool) -> None:
+        if self.full.isHidden():
+            self.more.setVisible(cut or "\n" in self.data["text"])
+
+    def _toggle(self) -> None:
+        opened = self.full.isHidden()
+        self.full.setVisible(opened)
+        self.short.setVisible(not opened)
+        self.more.setText("Свернуть" if opened else "Показать целиком")
+
+    def _correct(self) -> None:
+        self.fix.setEnabled(False)
+        self.page.core.ask(self, "was_order", self.data["id"], done=self._corrected,
+                           failed=self._failed)
+
+    def _corrected(self, sent: bool) -> None:
+        self.fix.hide()
+        self.reason.setText("Вы отметили: это был заказ. " + (
+            "Карточка в Telegram." if sent else "Карточка придёт, когда появится связь."))
+        restyle(self.reason, "good")
+
+    def _failed(self, text: str) -> None:
+        self.fix.setEnabled(True)
+        self.reason.setText(text)
+        restyle(self.reason, "error")
+
+
+class JournalPage(Page):
+    def __init__(self, core):
+        super().__init__(core, "Журнал", scroll=False)
+        self.kind, self.last = "all", None
+        self.group = QButtonGroup(self)
+        self.tabs = {}
+        for kind, name in KINDS:
+            tab = button(name, "tab", lambda k=kind: self.open(k))
+            tab.setCheckable(True)
+            self.group.addButton(tab)
+            self.tabs[kind] = tab
+        self.tabs["all"].setChecked(True)
+        self.fresh = button("Показать новые", "link", self.reload)
+        self.fresh.hide()
+        self.files = button("Файлы журнала", "small", self._open_files)
+        self.box.addLayout(row(*self.tabs.values(), None, self.fresh, self.files, spacing=6))
+        self.problem = label("", "error", wrap=True)
+        self.problem.hide()
+        self.box.addWidget(self.problem)
+        self.empty = label("", "muted", wrap=True)
+        self.box.addWidget(self.empty)
+        inner = QWidget()
+        self.list = QVBoxLayout(inner)
+        self.list.setContentsMargins(0, 0, 8, 0)
+        self.list.setSpacing(10)
+        self.area = scrolled(inner)
+        self.box.addWidget(self.area, 1)
+        self.more = button("Показать ещё", "", self._load_more)
+
+    def open(self, kind: str) -> None:
+        self.kind = kind
+        self.tabs[kind].setChecked(True)
+        self.reload()
+
+    def on_show(self) -> None:
+        self.reload()
+
+    def on_event(self, kind: str, data) -> None:
+        if kind == "decision":
+            self.fresh.show()  # never moves the list under the reader's hands
+
+    def _open_files(self) -> None:
+        self.files.setEnabled(False)
+        self.core.ask(self, "export_now", done=self._files_ready, failed=self._files_failed)
+
+    def _files_ready(self, folder: str) -> None:
+        self.files.setEnabled(True)
+        self.problem.hide()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def _files_failed(self, text: str) -> None:
+        self.files.setEnabled(True)
+        self.problem.setText(text)
+        self.problem.show()
+
+    def reload(self) -> None:
+        self.fresh.hide()
+        self.core.ask(self, "journal", self.kind,
+                      done=lambda rows, kind=self.kind: kind == self.kind and self._start(rows))
+
+    def _start(self, rows: list[dict]) -> None:
+        if self.more.parent():
+            self.list.removeWidget(self.more)
+        clear(self.list)
+        self.list.addWidget(self.more)
+        self.list.addStretch()
+        self.empty.setText("" if rows else "Здесь пока пусто.")
+        self.empty.setVisible(not rows)
+        self.area.verticalScrollBar().setValue(0)
+        self._add(rows)
+
+    def _load_more(self) -> None:
+        self.more.setEnabled(False)
+        self.core.ask(self, "journal", self.kind, self.last,
+                      done=lambda rows, kind=self.kind: kind == self.kind and self._add(rows),
+                      failed=lambda text: self.more.setEnabled(True))
+
+    def _add(self, rows: list[dict]) -> None:
+        for data in rows:
+            self.list.insertWidget(self.list.indexOf(self.more), Entry(self, data))
+            self.last = data["id"]
+        self.more.setEnabled(True)
+        self.more.setVisible(len(rows) >= 50)

@@ -4,3 +4,4 @@ keyring>=25
 httpx>=0.27
 telethon>=1.40,<2
 qrcode>=8
+PySide6-Essentials>=6.8

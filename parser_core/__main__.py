@@ -16,13 +16,14 @@ from .bot_test import run_bot_test
 from .config import Config, get_api_key, load_config, save_config, set_api_key
 from .export_reader import find_exports
 from .measure import measure_ai, measure_free, read_labels
+from .paths import OLD_CONFIG, OLD_STATE, default
 from .pipeline import REASONS, Pipeline
 from .runner import run_listen
 from .sample import collect, iter_groups, write_sample
 from .state import State
 
 
-LIVE_DB = Path("testdata/run/state.db")
+LIVE_DB = default("state.db", OLD_STATE)
 
 
 def make_ai(config: Config) -> AI:
@@ -106,7 +107,7 @@ def cmd_journal(args) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m parser_core")
-    parser.add_argument("--config", type=Path, default=Path("config.json"))
+    parser.add_argument("--config", type=Path, default=default("config.json", OLD_CONFIG))
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="прогнать выгрузки через воронку")
