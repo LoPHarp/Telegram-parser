@@ -36,7 +36,7 @@ class BotCard(Clickable):
         self.name = Elided(data["name"], "botname", 2)
         self.toggle = Toggle(data["active"], "Схема включена")
         self.toggle.setToolTip("Включить или выключить схему")
-        self.toggle.toggled.connect(self.switched)
+        self.toggle.toggled.connect(self.switched.emit)
         top = QHBoxLayout()
         top.setSpacing(12)
         top.addWidget(self.name, 1)

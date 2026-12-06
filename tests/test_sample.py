@@ -46,7 +46,7 @@ def test_sample_label_measure(tmp_path, exports, delimiter):
 
 def test_sample_does_not_overwrite_labels(tmp_path, exports):
     out = tmp_path / "sample.csv"
-    out.write_text("разметка")
+    out.write_text("разметка", encoding="utf-8")
     with pytest.raises(SystemExit):
         main(["sample", "--exports", str(exports), "--out", str(out)])
     assert out.read_text() == "разметка"

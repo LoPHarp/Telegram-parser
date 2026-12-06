@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .cards import author_link, message_link
@@ -60,7 +60,7 @@ def record(row, names: dict[str, str] | None = None) -> dict:
 
 
 def _time(moment: int) -> str:
-    return datetime.fromtimestamp(moment).astimezone().isoformat()
+    return datetime.fromtimestamp(moment, timezone.utc).astimezone().isoformat()
 
 
 def export(db_path: Path, folder: Path, names: dict[str, str] | None = None) -> None:

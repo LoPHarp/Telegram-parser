@@ -309,7 +309,7 @@ class ToggleRow(QFrame):
             texts.addWidget(label(hint, "muted", wrap=True))
         line.addLayout(texts, 1)
         self.toggle = Toggle(on, title)
-        self.toggle.toggled.connect(self.changed)
+        self.toggle.toggled.connect(self.changed.emit)
         line.addWidget(self.toggle)
 
     def mouseReleaseEvent(self, event) -> None:

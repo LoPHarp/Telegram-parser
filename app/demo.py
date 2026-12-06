@@ -303,7 +303,7 @@ def main() -> int:
         window.show()
         take_pictures(window, engines[0], Path(sys.argv[1]))
     else:
-        window.quit.connect(app.quit)
+        window.quit.connect(lambda: app.quit())
         waker = system.quit_on_ctrl_c(app.quit)  # noqa: F841 (must stay alive)
         window.show()
         window.begin()

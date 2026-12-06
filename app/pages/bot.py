@@ -311,7 +311,7 @@ class BotPage(QWidget):
         for _, _, page in self.sections:  # the bot's name is the big title here
             page.box.setContentsMargins(32, 6, 36, 30)
             restyle(page.box.itemAt(0).widget(), "section")
-        self.settings.deleted.connect(self.back)
+        self.settings.deleted.connect(self.back.emit)
         self.settings.renamed.connect(lambda name: self.title.setText(name))
 
         outer = QVBoxLayout(self)
