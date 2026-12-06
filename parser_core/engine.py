@@ -493,8 +493,9 @@ class Engine:
                 problem = "Не выбраны чаты"
             else:
                 problem = self.problems.get(f"bot:{b.id}", "")
+            counts = self.state.counts(bot_id=b.id)
             bots.append({"id": b.id, "name": b.name, "active": b.active, "chats": len(b.chats),
-                         "sent": self.state.counts(bot_id=b.id)["sent"], "problem": problem,
+                         "sent": counts["sent"], "read": counts["read"], "problem": problem,
                          "working": self._runnable(b) and self.status == "working"
                          and not problem})
         general = [text for name, text in self.problems.items() if not name.startswith("bot:")]
@@ -505,6 +506,11 @@ class Engine:
     async def journal(self, bot_id: str, kind: str = "all",
                       before: int | None = None) -> list[dict]:
         return [_entry(row) for row in self.state.entries(kind, before, bot_id=bot_id)]
+
+    async def journal_counts(self, bot_id: str) -> dict[str, int]:
+        """How many messages each journal tab holds, all time."""
+        counts = self.state.counts(bot_id=bot_id)
+        return {"all": counts["read"], "orders": counts["sent"], "dropped": counts["dropped"]}
 
     async def was_order(self, journal_id: int) -> bool:
         """Sends the card and remembers the example. False if it will be sent later."""

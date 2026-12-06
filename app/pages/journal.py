@@ -1,12 +1,21 @@
 import time
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
-from ..widgets import Elided, Page, button, clear, label, restyle, row, scrolled
+from ..widgets import Elided, Page, button, clear, label, plural, restyle, row, scrolled, spaced
 
 KINDS = (("all", "Все"), ("orders", "Заказы"), ("dropped", "Отсеянные"))
+
+
+def how_many(kind: str, number: int) -> str:
+    """The number under the chosen tab, in words."""
+    if kind == "orders":
+        return f"{spaced(number)} {plural(number, 'заказ', 'заказа', 'заказов')}"
+    if kind == "dropped":
+        return f"{spaced(number)} отсеяно"
+    return f"{spaced(number)} {plural(number, 'сообщение', 'сообщения', 'сообщений')} всего"
 
 
 class Entry(QFrame):
@@ -59,6 +68,7 @@ class Entry(QFrame):
         self.reason.setText("Вы отметили: это был заказ. " + (
             "Карточка в Telegram." if sent else "Карточка придёт, когда появится связь."))
         restyle(self.reason, "good")
+        self.page.count()
 
     def _failed(self, text: str) -> None:
         self.fix.setEnabled(True)
@@ -71,6 +81,12 @@ class JournalPage(Page):
         super().__init__(core, "Журнал", scroll=False)
         self.bot_id = ""
         self.kind, self.last = "all", None
+        self.counts: dict[str, int] = {}
+        self.total = label("", "muted")
+        self.total.setContentsMargins(12, 0, 0, 0)
+        self.total.setToolTip("Сколько сообщений схема разобрала за всё время")
+        self._count_soon = QTimer(self, singleShot=True, interval=500)
+        self._count_soon.timeout.connect(self.count)
         self.group = QButtonGroup(self)
         self.tabs = {}
         for kind, name in KINDS:
@@ -82,7 +98,8 @@ class JournalPage(Page):
         self.fresh = button("Показать новые", "link", self.reload)
         self.fresh.hide()
         self.files = button("Файлы журнала", "small", self._open_files)
-        self.box.addLayout(row(*self.tabs.values(), None, self.fresh, self.files, spacing=6))
+        self.box.addLayout(row(*self.tabs.values(), self.total, None, self.fresh, self.files,
+                               spacing=6))
         self.problem = label("", "error", wrap=True)
         self.problem.hide()
         self.box.addWidget(self.problem)
@@ -99,14 +116,31 @@ class JournalPage(Page):
     def open(self, kind: str) -> None:
         self.kind = kind
         self.tabs[kind].setChecked(True)
+        self._show_count()
         self.reload()
 
     def on_show(self) -> None:
+        self.counts = {}  # maybe another scheme's
+        self.total.clear()
         self.reload()
 
     def on_event(self, kind: str, data) -> None:
         if kind == "decision":
             self.fresh.show()  # never moves the list under the reader's hands
+            if not self._count_soon.isActive():
+                self._count_soon.start()  # the number does move: it shows the work going on
+
+    def count(self) -> None:
+        def done(counts: dict, bot_id=self.bot_id) -> None:
+            if bot_id == self.bot_id:
+                self.counts = counts
+                self._show_count()
+
+        self.core.ask(self, "journal_counts", self.bot_id, done=done)
+
+    def _show_count(self) -> None:
+        if self.kind in self.counts:
+            self.total.setText(how_many(self.kind, self.counts[self.kind]))
 
     def _open_files(self) -> None:
         self.files.setEnabled(False)
@@ -124,6 +158,7 @@ class JournalPage(Page):
 
     def reload(self) -> None:
         self.fresh.hide()
+        self.count()
         self.core.ask(self, "journal", self.bot_id, self.kind,
                       done=lambda rows, kind=self.kind: kind == self.kind and self._start(rows))
 

@@ -28,8 +28,9 @@ def _row(number, minutes, author, chat, text, title="", reason="", sent=False):
             "reason": reason or "Заказ, прислан вам"}
 
 
-def _bot(bot_id, name, chats, sent, active=True, has_bot=True):
+def _bot(bot_id, name, chats, sent, active=True, has_bot=True, read=0):
     return {"id": bot_id, "name": name, "active": active, "chat_ids": set(chats), "sent": sent,
+            "read": read,
             "has_bot": has_bot, "destination": "@demo_orders_bot, чат «Заказы»" if has_bot else "",
             "bot_check": True, "topics": {}, "catch_up": True, "catch_up_hours": 24, "short_check": True,
             "min_length": 10, "duplicate_check": True, "ad_check": True,
@@ -47,8 +48,8 @@ class DemoEngine:
         self.status, self.problem = "working", ""
         self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
                        "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
-        self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128),
-                     _bot("b", "Крупные объекты", {0, 4}, 1_204_517),
+        self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128, read=48_312),
+                     _bot("b", "Крупные объекты", {0, 4}, 1_204, read=1_204_517),
                      _bot("c", "Мелкий ремонт", {2, 3}, 0, active=False),
                      _bot("d", "Новая схема", set(), 0, has_bot=False)]
         self.rows = [
@@ -89,7 +90,7 @@ class DemoEngine:
             problem = ("Бот не подключён" if not b["has_bot"] else
                        "Не выбраны чаты" if not b["chat_ids"] else "")
             bots.append({"id": b["id"], "name": b["name"], "active": b["active"],
-                         "chats": len(b["chat_ids"]), "sent": b["sent"], "problem": problem,
+                         "chats": len(b["chat_ids"]), "sent": b["sent"], "read": b["read"], "problem": problem,
                          "working": b["active"] and not problem and self.status == "working"})
         return {"status": self.status, "account": self.values["account"],
                 "problem": self.problem, "last_message": time.time() - 120, "bots": bots}
@@ -155,6 +156,10 @@ class DemoEngine:
 
     async def journal(self, bot_id, kind="all", before=None):
         return [r for r in self.rows if kind == "all" or r["sent"] == (kind == "orders")]
+
+    async def journal_counts(self, bot_id):
+        sent = sum(r["sent"] for r in self.rows)
+        return {"all": len(self.rows), "orders": sent, "dropped": len(self.rows) - sent}
 
     async def was_order(self, number):
         return True

@@ -344,7 +344,12 @@ def test_rejected_message_can_be_sent_by_hand(world):
         await world.until(lambda: engine.state.counts(0)["read"] == 1)
         [row] = await engine.journal(world.bot_id, "dropped")
         assert row["reason"] == "Похоже на рекламу" and row["can_correct"]
+        assert await engine.journal_counts(world.bot_id) == {"all": 1, "orders": 0,
+                                                             "dropped": 1}
         assert await engine.was_order(row["id"])
+        assert await engine.journal_counts(world.bot_id) == {"all": 1, "orders": 1,
+                                                             "dropped": 0}
+        assert (await engine.home())["bots"][0]["read"] == 1
         [row] = await engine.journal(world.bot_id, "orders")
         assert row["reason"].startswith("Вы отметили") and not row["can_correct"]
         assert engine.state.examples(world.bot_id) == [

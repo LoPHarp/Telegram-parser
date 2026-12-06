@@ -52,6 +52,7 @@ def test_ready_program_shows_the_bots(make):
                                                "Бот не подключён"]
     assert window.state.text() == "Подключено: Бригада"
     assert window.home.add.text().strip() == "Добавить схему"
+    assert [n.text() for n in cards[1].numbers] == [spaced(1204), "2", spaced(1_204_517)]
 
 
 def test_scheme_is_switched_on_its_card(make):
@@ -183,7 +184,11 @@ def test_journal_filters_and_fixes(make):
     wait(200)
     journal = window.bot.journal
     assert journal.list.indexOf(journal.more) == 6
+    assert journal.total.text() == "6 сообщений всего"
+    journal.open("orders")
+    assert journal.total.text() == "3 заказа"
     journal.open("dropped")
+    assert journal.total.text() == "3 отсеяно"
     wait(200)
     entries = [journal.list.itemAt(i).widget() for i in range(3)]
     assert not entries[1].more.isHidden()  # the long advertisement can be opened

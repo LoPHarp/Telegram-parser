@@ -60,12 +60,15 @@ class BotCard(Clickable):
         box.addLayout(state)
         box.addStretch()
         numbers = QHBoxLayout()
-        numbers.setSpacing(28)
+        numbers.setSpacing(24)
+        self.numbers = []
         for value, caption in ((data["sent"], "отправлено"),
-                               (data["chats"], plural(data["chats"], "чат", "чата", "чатов"))):
+                               (data["chats"], plural(data["chats"], "чат", "чата", "чатов")),
+                               (data["read"], "обработано")):
             column = QVBoxLayout()
             column.setSpacing(0)
             number = label(spaced(value), "count")
+            self.numbers.append(number)
             column.addWidget(number)
             column.addWidget(label(caption, "faint"))
             numbers.addLayout(column)
