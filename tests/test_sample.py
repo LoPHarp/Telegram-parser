@@ -49,7 +49,7 @@ def test_sample_does_not_overwrite_labels(tmp_path, exports):
     out.write_text("разметка", encoding="utf-8")
     with pytest.raises(SystemExit):
         main(["sample", "--exports", str(exports), "--out", str(out)])
-    assert out.read_text() == "разметка"
+    assert out.read_text(encoding="utf-8") == "разметка"
 
 
 def test_unknown_label_is_reported(tmp_path):
