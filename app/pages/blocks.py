@@ -486,6 +486,11 @@ class BlocksPage(Page):
     def on_show(self) -> None:
         self.show_list()
 
+    def on_reselect(self) -> None:
+        """«Нейросети» pressed again in the menu: back to the list, the block is saved."""
+        if self.stack.currentWidget() is self.editor:
+            self.editor._leave()
+
     def on_hide(self) -> None:
         """Leaving the scheme while a block is open: its changes are not lost."""
         editor = self.editor

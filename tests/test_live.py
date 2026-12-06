@@ -432,3 +432,13 @@ def test_only_photos_animations_and_files_are_attached():
     assert _attachment_kind(doc()) == "file"
     assert _attachment_kind(doc(video=True)) == "" and _attachment_kind(doc(voice=True)) == ""
     assert _attachment_kind(SimpleNamespace(media=None)) == ""
+
+
+def test_topic_of_a_message():
+    from parser_core.telegram import GENERAL_TOPIC, topic_of
+    in_topic = SimpleNamespace(reply_to=types.MessageReplyHeader(
+        forum_topic=True, reply_to_msg_id=55, reply_to_top_id=7))
+    first = SimpleNamespace(reply_to=types.MessageReplyHeader(forum_topic=True,
+                                                              reply_to_msg_id=7))
+    assert topic_of(in_topic) == 7 and topic_of(first) == 7
+    assert topic_of(SimpleNamespace(reply_to=None)) == GENERAL_TOPIC

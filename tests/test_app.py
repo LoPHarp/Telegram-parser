@@ -134,7 +134,32 @@ def test_bot_chats_search_and_switch(make):
     visible[0].toggle.click()
     wait(100)
     assert 5 in engine.bots[0]["chat_ids"] and 5 not in engine.bots[1]["chat_ids"]
-    assert chats.count.text() == "Слушаю 4 чата"
+    assert chats.count.text() == "Слушаю 5 чатов"
+
+
+def test_topics_of_a_group_are_chosen(make):
+    window, engine = make()
+    window.open_bot("a", 0)
+    wait(200)
+    [line] = [line for title, line in window.bot.chats.list.rows if title == "бригада"]
+    topics = line.topics
+    assert not topics.isHidden() and topics.all.isChecked()
+    topics.chips[9].click()
+    wait(150)
+    assert engine.bots[0]["topics"] == {"7": [9]} and not topics.all.isChecked()
+    topics.all.click()
+    wait(150)
+    assert engine.bots[0]["topics"] == {}
+
+
+def test_bot_written_to_in_a_topic(make):
+    window, engine = make()
+    window.open_bot("d", 5)
+    window.bot.settings.start_connecting()
+    step = window.bot.settings.step
+    step.connect_bot("1:x")
+    wait(500)
+    assert "«Бригада», тема «Заказы»" in step.found.text()
 
 
 def test_failed_switch_goes_back(make):
@@ -263,6 +288,19 @@ def test_block_is_edited_with_a_preview(make):
     assert "Сохранено" in editor.note.text()
 
 
+def test_menu_item_brings_back_the_list_of_blocks(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(0)
+    page.editor.name.setText("Ищет мастера?")
+    window.bot.nav.button(2).click()  # «Нейросети» in the menu again
+    wait(250)
+    assert page.stack.currentIndex() == 0
+    assert engine.bots[0]["blocks"][0]["name"] == "Ищет мастера?"
+
+
 def test_new_block_and_its_fields_and_conditions(make):
     window, engine = make()
     window.open_bot("b", 2)
@@ -347,6 +385,23 @@ def test_card_text_is_saved_when_leaving(make):
     window.open_home()
     wait(200)
     assert engine.bots[1]["card"]["template"] == "{{текст}}"
+
+
+def test_last_days_are_checked_again_after_seeing_the_price(make):
+    window, engine = make()
+    window.open_bot("a", 5)
+    wait(200)
+    settings = window.bot.settings
+    assert settings.start.isHidden()
+    settings.days.setValue(3)
+    settings.find.click()
+    wait(200)
+    assert f"{spaced(1284)} сообщения в 3 чатах" in settings.found.text()
+    assert "$0.38" in settings.found.text() and not settings.start.isHidden()
+    settings.start.click()
+    wait(600)
+    assert settings.found.text() == "Готово: проверено 3, прислано 1 карточка."
+    assert settings.start.isHidden() and settings.find.isEnabled()
 
 
 def test_gear_opens_general_settings(make):
@@ -505,3 +560,19 @@ def test_ctrl_c_closes_the_demo():
     time.sleep(3)
     demo.send_signal(signal.SIGINT)
     assert demo.wait(timeout=10) == 0, demo.stderr.read()
+
+
+def test_mouse_wheel_does_not_change_a_dropdown_while_scrolling(make):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    window.bot.blocks.open_block(0)
+    wait(200)
+    op = window.bot.blocks.editor.conditions[0].op
+    before = op.currentData()
+    event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(op, event)
+    assert op.currentData() == before == "yes"

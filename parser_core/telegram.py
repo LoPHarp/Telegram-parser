@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from telethon import TelegramClient, events, utils
 from telethon.errors import FloodWaitError
 from telethon.sessions import StringSession
-from telethon.tl import types
+from telethon.tl import functions, types
 
 from .config import Config
 from .models import Attachment, Message
@@ -26,6 +26,11 @@ class Chat:
     username: str
     type: str  # e.g. "public_supergroup", "private_group"
     entity: object = None
+
+    @property
+    def forum(self) -> bool:
+        """A group with topics."""
+        return bool(getattr(self.entity, "forum", False))
 
 
 def make_client(config: Config, session: str) -> TelegramClient:
@@ -76,6 +81,7 @@ def to_message(raw, chat: Chat, sender) -> Message:
         name = getattr(raw, "post_author", None) or chat.title
     media = getattr(raw, "media", None)
     return Message(
+        topic_id=topic_of(raw) if chat.forum else None,
         chat_id=bare, chat_title=chat.title, chat_type=chat.type, chat_username=chat.username,
         msg_id=raw.id, date=int(raw.date.timestamp()),
         author_id=author_id, author_name=name, author_username=username, author_is_bot=is_bot,
@@ -85,6 +91,19 @@ def to_message(raw, chat: Chat, sender) -> Message:
         is_service=isinstance(raw, types.MessageService),
         outgoing=bool(getattr(raw, "out", False)),
     )
+
+
+GENERAL_TOPIC = 1  # the «General» topic of a group with topics
+
+
+def topic_of(raw) -> int:
+    """The topic of a message in a group with topics; the topic's id is its first message."""
+    reply = getattr(raw, "reply_to", None)
+    if reply is not None and getattr(reply, "forum_topic", False):
+        return reply.reply_to_top_id or reply.reply_to_msg_id
+    if isinstance(getattr(raw, "action", None), types.MessageActionTopicCreate):
+        return raw.id
+    return GENERAL_TOPIC
 
 
 MAX_FILE = 20 * 1024 * 1024  # bigger files are not worth the wait: the link opens them
@@ -125,6 +144,14 @@ class TelegramSource:
         found = [chat for d in dialogs if (chat := describe_chat(d.id, d.entity))]
         self._chats = {utils.resolve_id(c.id)[0]: c for c in found}
         return found
+
+    async def topics(self, chat: Chat) -> list[tuple[int, str]]:
+        """(topic id, name) of a group with topics; empty for other chats."""
+        if not chat.forum:
+            return []
+        found = await patiently(lambda: self.client(functions.messages.GetForumTopicsRequest(
+            peer=chat.entity, offset_date=None, offset_id=0, offset_topic=0, limit=100)))
+        return [(t.id, t.title) for t in found.topics if isinstance(t, types.ForumTopic)]
 
     async def _convert(self, raw, chat: Chat) -> Message:
         return to_message(raw, chat, await patiently(raw.get_sender))

@@ -116,6 +116,12 @@ class State:
         self.db.execute("UPDATE journal SET reason = ?, detail = ?, verdict = ? WHERE id = ?",
                         (reason, detail, verdict, journal_id))
 
+    def sent_keys(self, bot_id: str) -> set[tuple[int, str]]:
+        """(chat id, message ids as JSON) of everything this scheme already sent."""
+        rows = self.db.execute("SELECT chat_id, msg_ids FROM journal WHERE bot_id = ?"
+                               " AND (reason = 'sent' OR corrected = 1)", (bot_id,))
+        return {(row["chat_id"], row["msg_ids"]) for row in rows}
+
     def correct(self, journal_id: int) -> None:
         self.db.execute("UPDATE journal SET corrected = 1 WHERE id = ?", (journal_id,))
 

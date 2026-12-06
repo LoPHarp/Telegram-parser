@@ -9,6 +9,7 @@ class Filters:
     def __init__(self, config: BotConfig, state: State):
         self.config = config
         self.state = state
+        self.own_authors: set[str] = set()  # our Telegram bots: their cards are never read
         self.reload()
 
     def reload(self) -> None:
@@ -21,7 +22,9 @@ class Filters:
     def check(self, group: Group) -> tuple[str, str] | None:
         """None means the message goes on to the AI stages."""
         first, text = group.first, group.text
-        if first.is_service or first.author_is_bot or first.outgoing:
+        if first.is_service or first.outgoing or first.author_id in self.own_authors:
+            return "service", ""
+        if first.author_is_bot and self.config.bot_check:
             return "service", ""
         if not text:
             return "no_text", ""

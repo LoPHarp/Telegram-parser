@@ -30,7 +30,8 @@ def _row(number, minutes, author, chat, text, title="", reason="", sent=False):
 
 def _bot(bot_id, name, chats, sent, active=True, has_bot=True):
     return {"id": bot_id, "name": name, "active": active, "chat_ids": set(chats), "sent": sent,
-            "has_bot": has_bot, "destination": "@demo_orders_bot, чат «Заказы»" if has_bot else "", "catch_up": True, "catch_up_hours": 24, "short_check": True,
+            "has_bot": has_bot, "destination": "@demo_orders_bot, чат «Заказы»" if has_bot else "",
+            "bot_check": True, "topics": {}, "catch_up": True, "catch_up_hours": 24, "short_check": True,
             "min_length": 10, "duplicate_check": True, "ad_check": True,
             "keywords_enabled": False, "keywords": KEYWORDS[:60],
             "stop_words": ["ищу работу", "маникюр", "няня", "аренда авто"],
@@ -46,7 +47,7 @@ class DemoEngine:
         self.status, self.problem = "working", ""
         self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
                        "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
-        self.bots = [_bot("a", "Заказы", {0, 1, 2}, 128),
+        self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128),
                      _bot("b", "Крупные объекты", {0, 4}, 1_204_517),
                      _bot("c", "Мелкий ремонт", {2, 3}, 0, active=False),
                      _bot("d", "Новая схема", set(), 0, has_bot=False)]
@@ -69,7 +70,8 @@ class DemoEngine:
         self.list = [{"id": n, "title": t, "channel": c} for n, (t, c) in enumerate((
             ("Ремонт и стройка", False), ("Работа и услуги", False), ("Соседи", False),
             ("Мамы района", False), ("Новости города", True), ("Барахолка", False),
-            ("Земляки", False)))]
+            ("Земляки", False), ("Бригада", False)))]
+        self.forum_topics = [(1, "General"), (7, "Заказы"), (9, "Тесты")]
 
     def _find(self, bot_id):
         for bot in self.bots:
@@ -110,6 +112,20 @@ class DemoEngine:
                 raise UserError(f"Блок {number}: напишите задание для нейросети.")
         self._find(bot_id)["blocks"] = blocks
         self.emit("bots")
+
+    async def recheck_find(self, bot_id, days):
+        self._find(bot_id)
+        return {"messages": 1284, "chats": 3, "groups": 1190, "to_ai": 214, "days": days,
+                "cost": 0.38}
+
+    async def recheck_start(self, bot_id):
+        loop = asyncio.get_running_loop()
+        for done in (1, 2, 3):
+            loop.call_later(0.1 * done, lambda d=done: self.emit("recheck", {
+                "bot": bot_id, "done": d, "total": 3, "sent": d // 2, "error": "",
+                "finished": d == 3}))
+
+    async def recheck_stop(self): ...
 
     async def set_card(self, bot_id, values):
         if "template" in values and not values["template"].strip():
@@ -159,8 +175,19 @@ class DemoEngine:
         self.values["blacklist"] = [p for p in self.values["blacklist"] if p[0] != author]
 
     async def chats(self, bot_id):
-        chosen = self._find(bot_id)["chat_ids"]
-        return [{**chat, "on": chat["id"] in chosen} for chat in self.list]
+        bot = self._find(bot_id)
+        picked = set(bot["topics"].get(str(7), []))
+        return [{**chat, "on": chat["id"] in bot["chat_ids"],
+                 "topics": [{"id": t, "title": name, "on": t in picked}
+                            for t, name in self.forum_topics] if chat["id"] == 7 else []}
+                for chat in self.list]
+
+    async def set_topics(self, bot_id, chat_id, topics):
+        bot = self._find(bot_id)
+        if topics:
+            bot["topics"][str(chat_id)] = topics
+        else:
+            bot["topics"].pop(str(chat_id), None)
 
     async def set_chat(self, bot_id, number, on):
         chosen = self._find(bot_id)["chat_ids"]
@@ -177,10 +204,10 @@ class DemoEngine:
 
     async def check_bot(self, bot_id, token):
         asyncio.get_running_loop().call_later(
-            0.2, lambda: self.emit("bot_chat", (1, "Заказы")))
+            0.2, lambda: self.emit("bot_chat", (1, "Бригада", 7, "Заказы")))
         return "demo_orders_bot"
 
-    async def choose_bot_chat(self, chat):
+    async def choose_bot_chat(self, chat, thread=None):
         for bot in self.bots:
             bot.update(has_bot=True, destination="@demo_orders_bot, чат «Заказы»")
         self.emit("bots")

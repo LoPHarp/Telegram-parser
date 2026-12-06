@@ -28,6 +28,13 @@ class Outbox:
     def card(self) -> CardSettings:
         return self.config.card if self.config is not None else CardSettings()
 
+    def _where(self) -> dict:
+        """The chat, and the topic in a group with topics."""
+        place = {"chat_id": self.chat_id}
+        if self.config is not None and self.config.bot_thread_id:
+            place["message_thread_id"] = self.config.bot_thread_id
+        return place
+
     async def deliver(self, group: Group, title: str, attachments: Sequence = (),
                       missed: bool = False, mark: str = "",
                       extra: dict[str, str] | None = None) -> bool:
@@ -68,7 +75,7 @@ class Outbox:
                 reply_to = reply_to or sent
         try:
             for number, part in enumerate(parts):
-                params = {"chat_id": self.chat_id, "text": part, "parse_mode": "HTML",
+                params = {**self._where(), "text": part, "parse_mode": "HTML",
                           "link_preview_options": {"is_disabled": True}}
                 if number == 0 and reply_to:
                     params["reply_parameters"] = {"message_id": reply_to,
@@ -90,13 +97,13 @@ class Outbox:
         try:
             if len(photos) == 1:  # an album needs at least two
                 result = await self.bot.call(
-                    "sendPhoto", {"chat_id": self.chat_id, "disable_notification": True},
+                    "sendPhoto", {**self._where(), "disable_notification": True},
                     files={"photo": files["p0"]}, timeout=60)
                 return result["message_id"]
             media = [{"type": "photo", "media": f"attach://{name}"} for name in files]
             result = await self.bot.call(
                 "sendMediaGroup",
-                {"chat_id": self.chat_id, "media": media, "disable_notification": True},
+                {**self._where(), "media": media, "disable_notification": True},
                 files=files, timeout=60)
             return result[0]["message_id"]
         except (BotError, BotUnavailable):
@@ -108,7 +115,7 @@ class Outbox:
             ("sendDocument", "document")
         try:
             result = await self.bot.call(
-                method, {"chat_id": self.chat_id, "disable_notification": True},
+                method, {**self._where(), "disable_notification": True},
                 files={field: (item.name or field, item.data)}, timeout=120)
             return result["message_id"]
         except (BotError, BotUnavailable):

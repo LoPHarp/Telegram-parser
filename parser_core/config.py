@@ -28,12 +28,17 @@ class BotConfig:
     name: str = "Новый бот"
     active: bool = True
     chats: list[int] = field(default_factory=list)  # chats this bot listens to
+    # chat (marked id as text) -> topics to listen to; a chat that is not here: all topics
+    topics: dict[str, list[int]] = field(default_factory=dict)
     bot_chat_id: int | None = None  # where the bot sends cards; the token is in Secrets
     bot_username: str = ""  # the Telegram bot, to show which one it is
     bot_chat_title: str = ""  # the chat the cards go to
+    bot_thread_id: int | None = None  # the topic, in a group with topics
+    bot_topic_title: str = ""
     catch_up: bool = True  # read what arrived while the computer was off
     catch_up_hours: int = 24
     # free filters
+    bot_check: bool = True  # drop what other bots write (our own cards are dropped always)
     short_check: bool = True
     min_length: int = 10
     duplicate_check: bool = True
@@ -148,10 +153,19 @@ def update_config(path: Path | str, **values) -> None:
 class Secrets:
     """The system password storage."""
 
-    def get(self, name: str) -> str | None:
+    def get(self, name: str, attempts: int = 3) -> str | None:
+        """The storage on Linux sometimes hands back a garbled answer once: ask again."""
+        import time
+
         import keyring
 
-        return keyring.get_password(KEYRING_SERVICE, name)
+        for attempt in range(attempts):
+            try:
+                return keyring.get_password(KEYRING_SERVICE, name)
+            except (UnicodeDecodeError, OSError):
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.2)
 
     def set(self, name: str, value: str) -> None:
         import keyring

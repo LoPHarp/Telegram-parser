@@ -87,6 +87,7 @@ QPushButton[kind="tab"]:hover {{ color: {TEXT}; }}
 QPushButton[kind="tab"]:focus {{ border: none; padding: 9px 18px; }}
 QPushButton[kind="chip"] {{ font-size: 16px; padding: 7px 14px; border-radius: 16px; }}
 QPushButton[kind="chip"]:focus {{ border: none; padding: 7px 14px; }}
+QPushButton[kind="chip"]:checked {{ background: {BRONZE}; color: #0d0d0e; }}
 QPushButton[kind="nav"] {{ background: transparent; text-align: left; font-size: 19px;
                            padding: 13px 18px; border-radius: 8px; }}
 QPushButton[kind="nav"]:hover {{ background: {RAISED}; }}
@@ -133,6 +134,10 @@ def apply(app) -> None:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE + _arrow_style())
+    from .widgets import WheelGuard
+
+    app.wheel_guard = WheelGuard(app)  # kept alive by the application
+    app.installEventFilter(app.wheel_guard)
 
 
 def _arrow_style() -> str:

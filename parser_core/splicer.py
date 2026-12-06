@@ -15,7 +15,7 @@ class Splicer:
         if msg.author_id is None or msg.is_service or msg.author_is_bot or msg.outgoing:
             done.append(Group([msg]))
             return done
-        key = (msg.chat_id, msg.author_id)
+        key = (msg.chat_id, msg.topic_id, msg.author_id)  # topics are separate talks
         group = self._pending.get(key)
         if group and msg.date - group.first.date > self.max:
             done.append(self._pending.pop(key))

@@ -255,7 +255,8 @@ class BotStep(Step):
         self._username, self._refused = username, set()
         self.guide.setText(
             f"Бот найден: @{username}. Откройте его и нажмите «Старт». Если заказы нужны в общей "
-            "группе, добавьте бота в неё.")
+            "группе, добавьте бота в неё и напишите ему там (в группе с темами: в нужной теме), "
+            "например «@" f"{username} привет».")
         self.token_box.hide()
         self.wait_box.show()
         self._other()
@@ -271,10 +272,12 @@ class BotStep(Step):
         self.no.hide()
 
     def on_event(self, kind: str, data) -> None:
-        if kind == "bot_chat" and not self._chat and data[0] not in self._refused:
-            self._chat = data[0]
+        place = (data[0], data[2]) if kind == "bot_chat" else None
+        if kind == "bot_chat" and not self._chat and place not in self._refused:
+            self._chat = place
             self.open.hide()
-            self.found.setText(f"Боту написали из «{data[1]}». Слать заказы сюда?")
+            where = f"«{data[1]}», тема «{data[3]}»" if data[2] else f"«{data[1]}»"
+            self.found.setText(f"Боту написали из {where}. Слать заказы сюда?")
             restyle(self.found, "strong")
             self.yes.setEnabled(True)
             self.yes.show()
@@ -282,7 +285,8 @@ class BotStep(Step):
 
     def _choose(self) -> None:
         self.yes.setEnabled(False)
-        self.core.ask(self, "choose_bot_chat", self._chat, done=lambda _: self.done.emit(),
+        chat_id, thread = self._chat
+        self.core.ask(self, "choose_bot_chat", chat_id, thread, done=lambda _: self.done.emit(),
                       failed=self._failed)
 
 

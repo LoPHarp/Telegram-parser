@@ -5,7 +5,9 @@ One Telegram account reads the chats of all bots; each bot has its own funnel, c
 destination and journal.
 """
 import asyncio
+import json
 import logging
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,11 +16,11 @@ from telethon.errors import AuthKeyError, UnauthorizedError
 
 from .account import check_api, qr_login
 from .ai import AI, AIConfigError
-from .blocks import KINDS, MODELS, OPERATORS, Block
+from .blocks import KINDS, MODELS, OPERATORS, Block, estimate_cost
 from .bot import Bot, BotError, BotUnavailable
 from .bot_setup import bot_username, greet, writers
 from .buttons import Buttons
-from .cards import CardSettings
+from .cards import RECHECK_NOTE, CardSettings
 from .config import (
     KEYRING_API_KEY,
     KEYRING_BOT_TOKEN,
@@ -32,9 +34,11 @@ from .config import (
 )
 from .delivery import Outbox
 from .export import export
-from .live import BotRun, Live, LoginLost, NoChats, _bare
+from .filters import Filters
+from .live import BotRun, Live, LoginLost, NoChats, _bare, _pack
 from .models import Group
 from .pipeline import REASONS, Pipeline
+from .splicer import Splicer
 from .state import State
 from .telegram import TelegramSource, make_client
 
@@ -42,10 +46,13 @@ log = logging.getLogger(__name__)
 CONNECT_PATIENCE = 10  # seconds before "connecting" becomes "no connection"
 RETRY_PAUSE = 15
 EXPORT_PAUSE = 300
+RECHECK_DAYS = (1, 14)
+NOT_WORKING = ("Перепроверка работает, когда схема включена, к ней подключён бот, выбраны чаты "
+               "и программа на связи с Telegram.")
 
 # settings of a bot that the window may change
 BOT_SETTINGS = {
-    "name", "active", "catch_up", "catch_up_hours", "short_check", "min_length",
+    "name", "active", "catch_up", "catch_up_hours", "bot_check", "short_check", "min_length",
     "duplicate_check", "ad_check", "keywords_enabled", "keywords", "stop_words",
 }
 
@@ -96,12 +103,15 @@ class Engine:
         self._setup_bot_id = ""
         self._new_token = ""
         self._new_username = ""
-        self._chat_titles: dict[int, str] = {}  # chats that wrote to the bot being connected
+        # (chat, topic) -> (chat name, topic name): who wrote to the bot being connected
+        self._chat_titles: dict[tuple, tuple[str, str]] = {}
         self._quitting = False
         self.export_folder = db_path.parent / "journal"
         self._exporter: asyncio.Task | None = None
         self._export_lock = asyncio.Lock()
         self._changed_since_export = True
+        self._found: tuple[str, list[Group]] | None = None  # messages found for a recheck
+        self._recheck: asyncio.Task | None = None
 
     # --- life cycle ---
 
@@ -130,7 +140,7 @@ class Engine:
         if self.live:
             self.live.stopping = True  # let the message in work finish
             await asyncio.wait([self._reader], timeout=4)
-        for task in (self._setup, self._reader, self._exporter, *self._buttons):
+        for task in (self._setup, self._reader, self._exporter, self._recheck, *self._buttons):
             await _cancel(task)
         await self._export()
         bots = {id(o.bot): o.bot for o in self.outboxes.values() if o.bot}
@@ -200,7 +210,7 @@ class Engine:
         return {
             "id": b.id, "name": b.name, "active": b.active, "chats": len(b.chats),
             "catch_up": b.catch_up, "catch_up_hours": b.catch_up_hours,
-            "short_check": b.short_check, "min_length": b.min_length,
+            "bot_check": b.bot_check, "short_check": b.short_check, "min_length": b.min_length,
             "duplicate_check": b.duplicate_check, "ad_check": b.ad_check,
             "keywords_enabled": b.keywords_enabled, "keywords": list(b.keywords),
             "stop_words": list(b.stop_words), "blocks": [x.dump() for x in b.blocks],
@@ -214,7 +224,11 @@ class Engine:
         if not self._has_destination(bot):
             return ""
         who = f"@{bot.bot_username}" if bot.bot_username else "бот Telegram"
-        return f"{who}, чат «{bot.bot_chat_title}»" if bot.bot_chat_title else who
+        if bot.bot_chat_title:
+            who += f", чат «{bot.bot_chat_title}»"
+        if bot.bot_thread_id:
+            who += f", тема «{bot.bot_topic_title or 'без названия'}»"
+        return who
 
     async def destinations(self, bot_id: str) -> list[dict]:
         """Telegram bots of the other schemes that this one can use too."""
@@ -224,8 +238,8 @@ class Engine:
         for other in self.config.bots:
             if other.id == bot_id or not self._has_destination(other):
                 continue
-            place = (self.secrets.get(other.token_key), other.bot_chat_id)
-            if place in seen or place == (token, mine.bot_chat_id):
+            place = (self.secrets.get(other.token_key), other.bot_chat_id, other.bot_thread_id)
+            if place in seen or place == (token, mine.bot_chat_id, mine.bot_thread_id):
                 continue
             seen.add(place)
             found.append({"id": other.id, "text": f"{self._describe(other)} (как в «{other.name}»)"})
@@ -240,10 +254,12 @@ class Engine:
         self.secrets.set(bot.token_key, self.secrets.get(source.token_key))
         bot.bot_chat_id = source.bot_chat_id
         bot.bot_username, bot.bot_chat_title = source.bot_username, source.bot_chat_title
+        bot.bot_thread_id, bot.bot_topic_title = source.bot_thread_id, source.bot_topic_title
         self._save_bots()
         old = self.outboxes[bot.id].bot
         self.outboxes[bot.id].bot = None
         self._connect_outbox(bot)
+        self._refresh_own_bots()
         self._set_problem(f"bot:{bot.id}", None)
         self._restart_buttons()
         if self._runnable(bot) != was_runnable:
@@ -335,6 +351,9 @@ class Engine:
         key = self.secrets.get(KEYRING_API_KEY)
         runs = [BotRun(b, Pipeline(b, self.state, self.ai_factory(b, key)), self.outboxes[b.id])
                 for b in self.config.bots if self._runnable(b)]
+        own = self._own_bots()
+        for run in runs:
+            run.pipeline.filters.own_authors = own
         try:
             await self._connect(client)
             source = self.source_factory(client)
@@ -399,6 +418,21 @@ class Engine:
         self._wake.set()
 
     # --- cards and the buttons under them ---
+
+    def _own_bots(self) -> set[str]:
+        """Authors that are our own Telegram bots: their cards must never be read back."""
+        found = set()
+        for bot in self.config.bots:
+            token = self.secrets.get(bot.token_key) if bot.bot_chat_id is not None else None
+            if token and token.split(":")[0].isdigit():
+                found.add(f"user{token.split(':')[0]}")
+        return found
+
+    def _refresh_own_bots(self) -> None:
+        if self.live:
+            own = self._own_bots()
+            for run in self.live.bots.values():
+                run.pipeline.filters.own_authors = own
 
     def _connect_outbox(self, bot: BotConfig) -> None:
         outbox = self.outboxes.get(bot.id)
@@ -493,6 +527,98 @@ class Engine:
         self._journal_changed()
         return sent
 
+    # --- checking the last days again ---
+
+    def _working_run(self, bot_id: str) -> BotRun:
+        self._bot(bot_id)
+        run = self.live.bots.get(bot_id) if self.live and self.status == "working" else None
+        if run is None:
+            raise UserError(NOT_WORKING)
+        return run
+
+    async def recheck_find(self, bot_id: str, days: int) -> dict:
+        """Reads the scheme's chats for the last days. Nothing is paid yet.
+
+        Messages this scheme already sent a card for are left out.
+        """
+        run = self._working_run(bot_id)
+        if self._recheck and not self._recheck.done():
+            raise UserError("Перепроверка уже идёт.")
+        days = min(max(int(days), RECHECK_DAYS[0]), RECHECK_DAYS[1])
+        since = time.time() - days * 86400
+        chats = [c for c in self.live.chats if c.id in run.config.chats]
+        messages = []
+        for number, chat in enumerate(chats):
+            if number:
+                await asyncio.sleep(1)  # Telegram dislikes many requests at once
+            messages += await self.live.source.messages_after(chat, 0, since)
+        splicer = Splicer(self.config.splice_quiet_seconds, self.config.splice_max_seconds)
+        groups = []
+        for message in sorted(messages, key=lambda m: m.date):
+            groups += splicer.add(message)
+        groups += splicer.flush_all()
+        sent = self.state.sent_keys(bot_id)
+        groups = [g for g in groups if (g.first.chat_id, json.dumps(g.msg_ids)) not in sent]
+        scratch = State()  # counting must not mark anything as seen
+        for row in self.state.blocked():
+            scratch.block(row["author_id"])
+        filters = Filters(run.config, scratch)
+        passing = [g for g in groups if filters.check(g) is None]
+        scratch.close()
+        average = sum(len(g.text) for g in passing) // len(passing) if passing else 0
+        self._found = (bot_id, groups)
+        return {"messages": len(messages), "chats": len(chats), "groups": len(groups),
+                "to_ai": len(passing), "days": days,
+                "cost": estimate_cost(run.config.blocks, len(passing), average)}
+
+    async def recheck_start(self, bot_id: str) -> None:
+        """Runs the found messages through the scheme. Emits "recheck" with the progress."""
+        if not self._found or self._found[0] != bot_id:
+            raise UserError("Сначала найдите сообщения.")
+        self._working_run(bot_id)
+        if self._recheck and not self._recheck.done():
+            raise UserError("Перепроверка уже идёт.")
+        groups, self._found = self._found[1], None
+        self._recheck = asyncio.create_task(self._recheck_all(bot_id, groups))
+
+    async def recheck_stop(self) -> None:
+        await _cancel(self._recheck)
+
+    async def _recheck_all(self, bot_id: str, groups: list[Group]) -> None:
+        done = sent = 0
+        progress = {"bot": bot_id, "total": len(groups), "finished": False, "error": ""}
+        try:
+            for group in groups:
+                run = self.live.bots.get(bot_id) if self.live else None
+                if run is None:
+                    progress["error"] = "Связь с Telegram прервалась. Запустите перепроверку снова."
+                    break
+                decision = await run.pipeline.process(group)
+                if decision.reason == "pending_ai":
+                    self.state.add_retry(_pack(group, False), int(time.time()) + 60,
+                                         decision.journal_id, bot_id)
+                elif decision.reason == "sent":
+                    files = await self.live._attachments(run, group, {})
+                    await run.outbox.deliver(group, decision.detail, files, RECHECK_NOTE,
+                                             extra=decision.values)
+                    sent += 1
+                self.state.commit()
+                done += 1
+                self._journal_changed()
+                self.emit("recheck", progress | {"done": done, "sent": sent})
+        except AIConfigError as e:
+            progress["error"] = explain_ai(e)
+        except BotError:
+            progress["error"] = "Бот не смог прислать карточку. Проверьте его в настройках схемы."
+        except asyncio.CancelledError:
+            progress["error"] = "Остановлено."
+            self.emit("recheck", progress | {"done": done, "sent": sent, "finished": True})
+            raise
+        except Exception:
+            log.exception("recheck stopped")
+            progress["error"] = "Что-то пошло не так. Попробуйте ещё раз."
+        self.emit("recheck", progress | {"done": done, "sent": sent, "finished": True})
+
     # --- journal files ---
 
     def _journal_changed(self) -> None:
@@ -560,30 +686,53 @@ class Engine:
     # --- chats ---
 
     async def chats(self, bot_id: str) -> list[dict]:
-        chosen = set(self._bot(bot_id).chats)
+        """The account's groups and channels, with this scheme's choice; topics for forums."""
+        bot = self._bot(bot_id)
         if self.live and self.live.chats:
-            found = await self.live.all_chats()
-        else:
-            session = self.secrets.get(KEYRING_SESSION)
-            if not session:
-                raise UserError("Сначала войдите в Telegram.")
-            if self.status == "login_lost":
+            return await self._describe_chats(bot, await self.live.all_chats(), self.live.source)
+        session = self.secrets.get(KEYRING_SESSION)
+        if not session:
+            raise UserError("Сначала войдите в Telegram.")
+        if self.status == "login_lost":
+            raise UserError("Вход в Telegram слетел. Войдите заново.")
+        if self.status == "connecting":
+            raise UserError("Подключаюсь к Telegram, подождите немного.")
+        client = self.client_factory(self.config, session)
+        try:
+            await asyncio.wait_for(client.connect(), 30)
+            source = self.source_factory(client)
+            if not await source.logged_in():
                 raise UserError("Вход в Telegram слетел. Войдите заново.")
-            if self.status == "connecting":
-                raise UserError("Подключаюсь к Telegram, подождите немного.")
-            client = self.client_factory(self.config, session)
-            try:
-                await asyncio.wait_for(client.connect(), 30)
-                source = self.source_factory(client)
-                if not await source.logged_in():
-                    raise UserError("Вход в Telegram слетел. Войдите заново.")
-                found = await source.chats()
-            except (asyncio.TimeoutError, ConnectionError, OSError) as e:
-                raise UserError("Нет связи с Telegram. Проверьте интернет.") from e
-            finally:
-                await client.disconnect()
-        return [{"id": c.id, "title": c.title, "channel": c.type.endswith("channel"),
-                 "on": c.id in chosen} for c in found]
+            return await self._describe_chats(bot, await source.chats(), source)
+        except (asyncio.TimeoutError, ConnectionError, OSError) as e:
+            raise UserError("Нет связи с Telegram. Проверьте интернет.") from e
+        finally:
+            await client.disconnect()
+
+    async def _describe_chats(self, bot: BotConfig, found: list, source) -> list[dict]:
+        result = []
+        for c in found:
+            item = {"id": c.id, "title": c.title, "channel": c.type.endswith("channel"),
+                    "on": c.id in bot.chats, "topics": []}
+            if getattr(c, "forum", False) and hasattr(source, "topics"):
+                picked = set(bot.topics.get(str(c.id), []))
+                try:
+                    item["topics"] = [{"id": t, "title": name, "on": t in picked}
+                                      for t, name in await source.topics(c)]
+                except Exception:  # topics are a nicety: the chat itself still works
+                    log.exception("topics were not read")
+            result.append(item)
+        return result
+
+    async def set_topics(self, bot_id: str, chat_id: int, topics: list[int]) -> None:
+        """Which topics of a group the scheme reads; an empty list means all of them."""
+        bot = self._bot(bot_id)
+        if topics:
+            bot.topics[str(chat_id)] = sorted(set(int(t) for t in topics))
+        else:
+            bot.topics.pop(str(chat_id), None)
+        self._save_bots()
+        self.emit("bots")
 
     async def set_chat(self, bot_id: str, chat_id: int, on: bool) -> None:
         bot = self._bot(bot_id)
@@ -683,30 +832,34 @@ class Engine:
     async def _wait_for_writers(self, bot: Bot) -> None:
         while True:
             try:
-                async for found in writers(bot):
-                    self._chat_titles[found[0]] = found[1]
-                    self.emit("bot_chat", found)
+                async for chat_id, name, thread, topic in writers(bot):
+                    self._chat_titles[(chat_id, thread)] = (name, topic)
+                    self.emit("bot_chat", (chat_id, name, thread, topic))
             except (BotUnavailable, BotError) as e:
                 log.warning("waiting for a bot message: %s", e)
                 await asyncio.sleep(5)
 
-    async def choose_bot_chat(self, chat_id: int) -> None:
+    async def choose_bot_chat(self, chat_id: int, thread_id: int | None = None) -> None:
+        """thread_id: the topic, when the bot was written to inside a group with topics."""
         if not self._bot_setup:
             raise UserError("Подключите бота заново.")
         target = self._bot(self._setup_bot_id)
         try:
-            await greet(self._bot_setup, chat_id)
+            await greet(self._bot_setup, chat_id, thread_id)
         except (BotError, BotUnavailable) as e:
             raise UserError("Бот не смог написать в этот чат. Попробуйте ещё раз.") from e
         was_runnable = self._runnable(target)
         self.secrets.set(target.token_key, self._new_token)
         target.bot_chat_id = chat_id
         target.bot_username = self._new_username
-        target.bot_chat_title = self._chat_titles.get(chat_id, "")
+        target.bot_chat_title, target.bot_topic_title = self._chat_titles.get(
+            (chat_id, thread_id), ("", ""))
+        target.bot_thread_id = thread_id
         self._save_bots()
         old = self.outboxes[target.id].bot
         self.outboxes[target.id].bot = None
         self._connect_outbox(target)
+        self._refresh_own_bots()
         self._set_problem(f"bot:{target.id}", None)
         await self.cancel_setup()
         if self._runnable(target) != was_runnable:

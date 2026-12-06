@@ -255,7 +255,7 @@ def test_bot_change_is_saved_only_when_finished(world):
         assert world.secrets[key] == "123:abc"
         world.bots[-1].updates = [{"update_id": 1, "message": {
             "chat": {"id": -77, "title": "Заказы"}, "from": {"first_name": "Иван"}}}]
-        await world.until(lambda: ("bot_chat", (-77, "Заказы")) in world.events)
+        await world.until(lambda: ("bot_chat", (-77, "Заказы", None, "")) in world.events)
         await engine.choose_bot_chat(-77)
         assert world.secrets[key] == "456:def"
         assert load_config(world.config_path).bots[0].bot_chat_id == -77
@@ -453,5 +453,79 @@ def test_card_settings_are_saved(world):
         await world.until(lambda: any(m == "sendMessage" for b in world.bots for m, _ in b.sent))
         [card] = [p for b in world.bots for m, p in b.sent if m == "sendMessage"]
         assert card["text"].startswith("<b>Плитка</b>\n") and "reply_markup" not in card
+
+    world.run(scenario)
+
+
+def test_last_days_are_checked_again(world):
+    import time as clock
+    now = int(clock.time())
+    world.source.history = [
+        order(50, "Нужен электрик поменять проводку в квартире", date=now - 3600),
+        order(51, "Предлагаем ремонт квартир, скидки", date=now - 7200, author="ad"),
+        order(52, "Нужна плитка в ванной", date=now - 20 * 86400, author="old"),
+    ]
+
+    async def scenario(engine):
+        with pytest.raises(UserError, match="на связи"):
+            await engine.recheck_find(world.bot_id, 7)
+        await world.status("working")
+        found = await engine.recheck_find(world.bot_id, 7)
+        assert (found["messages"], found["groups"], found["to_ai"]) == (2, 2, 1)
+        assert 0 < found["cost"] < 0.05
+        await engine.recheck_start(world.bot_id)
+        await world.until(lambda: any(k == "recheck" and d["finished"] for k, d in world.events))
+        [last] = [d for k, d in world.events if k == "recheck" and d["finished"]]
+        assert (last["done"], last["sent"], last["error"]) == (2, 1, "")
+        [card] = [p for b in world.bots for m, p in b.sent if m == "sendMessage"]
+        assert "найдено при перепроверке" in card["text"]
+        again = await engine.recheck_find(world.bot_id, 7)
+        assert again["groups"] == 1  # the sent one is not offered twice
+        with pytest.raises(UserError, match="найдите"):
+            await engine.recheck_start("whatever")
+
+    world.run(scenario)
+
+
+def test_cards_go_to_a_topic_and_only_chosen_topics_are_read(world):
+    async def scenario(engine):
+        await world.status("working")
+        await engine.check_bot(world.bot_id, "456:def")
+        engine._bot_setup.updates = [{"update_id": 1, "message": {
+            "chat": {"id": -90, "title": "Бригада"}, "from": {"first_name": "Иван"},
+            "is_topic_message": True, "message_thread_id": 7,
+            "reply_to_message": {"forum_topic_created": {"name": "Заказы"}}}}]
+        await world.until(lambda: ("bot_chat", (-90, "Бригада", 7, "Заказы")) in world.events)
+        await engine.choose_bot_chat(-90, 7)
+        bot = engine.config.bots[0]
+        assert (bot.bot_thread_id, bot.bot_topic_title) == (7, "Заказы")
+        assert (await engine.bot(world.bot_id))["destination"] == \
+            "@test_bot, чат «Бригада», тема «Заказы»"
+        assert "user456" in engine.live.bots[world.bot_id].pipeline.filters.own_authors
+        await engine.set_topics(world.bot_id, CHAT_ID, [5])
+        world.source.push(now_order(101, topic_id=9))  # another topic: not read
+        world.source.push(now_order(102, author="other", topic_id=5))
+        await world.until(lambda: any(m == "sendMessage" and p.get("reply_markup")
+                                      for b in world.bots for m, p in b.sent))
+        [card] = [p for b in world.bots for m, p in b.sent
+                  if m == "sendMessage" and p.get("reply_markup")]
+        assert card["message_thread_id"] == 7 and card["chat_id"] == -90
+        assert len(await engine.journal(world.bot_id)) == 1
+        await engine.set_topics(world.bot_id, CHAT_ID, [])
+        assert engine.config.bots[0].topics == {}
+
+    world.run(scenario)
+
+
+def test_own_cards_are_never_read_back(world):
+    async def scenario(engine):
+        await world.status("working")
+        await engine.update_bot(world.bot_id, {"bot_check": False})
+        world.source.push(now_order(author="user123", author_is_bot=True))  # our bot's card
+        world.source.push(now_order(102, author="user999", author_is_bot=True))  # another bot
+        await world.until(lambda: engine.state.counts(0)["read"] == 2)
+        reasons = [r["reason"] for r in await engine.journal(world.bot_id)]
+        # newest first: the other bot is let through, our own card is not read
+        assert reasons == ["Заказ, прислан вам", "Служебное сообщение или бот"]
 
     world.run(scenario)

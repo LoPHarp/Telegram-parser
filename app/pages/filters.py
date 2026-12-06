@@ -80,6 +80,10 @@ class FiltersPage(Page):
         self.bot_id = ""
         self.box.addWidget(label("Бесплатные проверки до нейросетей. Выключенная проверка "
                                  "пропускает всё дальше.", "muted", wrap=True))
+        self.bots = ToggleRow("Сообщения ботов",
+                              "Пропускать то, что пишут боты. Карточки самой программы "
+                              "не читаются никогда, даже если это выключить: круга не будет.")
+        self.bots.changed.connect(lambda on: self._save(bot_check=on))
         self.short = ToggleRow("Короткие сообщения",
                                "Пропускать сообщения, в которых меньше букв, чем здесь:")
         self.short.changed.connect(lambda on: self._save(short_check=on))
@@ -95,7 +99,7 @@ class FiltersPage(Page):
         self.ads = ToggleRow("Реклама", "Пропускать сообщения, похожие на рекламу: «предлагаем», "
                                         "«скидки», много ссылок и телефонов.")
         self.ads.changed.connect(lambda on: self._save(ad_check=on))
-        for part in (self.short, self.duplicates, self.ads):
+        for part in (self.bots, self.short, self.duplicates, self.ads):
             self.box.addWidget(part)
 
         self.box.addSpacing(10)
@@ -145,6 +149,7 @@ class FiltersPage(Page):
         self.core.ask(self, "bot", self.bot_id, done=self.show_data)
 
     def show_data(self, data: dict) -> None:
+        self.bots.toggle.set_quietly(data["bot_check"])
         self.short.toggle.set_quietly(data["short_check"])
         if not self._length_timer.isActive():  # a fresh change is not saved yet
             with QSignalBlocker(self.length):

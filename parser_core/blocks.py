@@ -296,3 +296,23 @@ def title_of(answers: list[tuple[Block, Answer]], text: str) -> str:
                 return _as_text(value).strip()
     words = " ".join(text.split())
     return words[:57] + "…" if len(words) > 58 else words
+
+
+def estimate_cost(blocks: list[Block], messages: int, average_chars: int) -> float:
+    """Dollars at most, if every message went through every block. A rough upper bound."""
+    from .ai import PRICES
+
+    total = 0.0
+    for block in blocks:
+        chars = len(block.prompt) + 400  # the system note and the answer's form
+        if "{{текст}}" in block.prompt.replace(" ", ""):
+            chars += average_chars
+        if "примеры отметок" in block.prompt:
+            chars += 2000
+        tokens_in = chars / 2.5  # Russian text: about two and a half letters per token
+        tokens_out = 200 if block.use_fields else 500
+        if "haiku" not in block.model:
+            tokens_out += 400  # the bigger models think a little before answering
+        price = PRICES.get(block.model, PRICES["claude-sonnet-5-5"])
+        total += messages * (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+    return total

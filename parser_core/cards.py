@@ -13,6 +13,7 @@ from .models import Group, Message
 
 LIMIT = 4096  # Telegram counts visible text in UTF-16 units
 MISSED_NOTE = "⏱ пришло, пока комп был выключен"
+RECHECK_NOTE = "🔁 найдено при перепроверке"
 
 
 def utf16_len(text: str) -> int:
@@ -83,8 +84,9 @@ class CardSettings:
     buttons: bool = True  # «Не заказ» and «Реклама»
 
 
-def card_values(group: Group, title: str, missed: bool = False,
+def card_values(group: Group, title: str, missed: bool | str = False,
                 extra: dict[str, str] | None = None) -> dict[str, str]:
+    """missed: True for MISSED_NOTE, or the note itself (for example RECHECK_NOTE)."""
     """Plain values for the marks; the two link marks hold their addresses."""
     m = group.first
     return {
@@ -99,7 +101,8 @@ def card_values(group: Group, title: str, missed: bool = False,
         "ссылка на сообщение": message_link(m) or "",
         "ссылка на автора": author_link(m) or "",
         "есть фото": "да" if any(x.has_media for x in group.messages) else "нет",
-        "пометка о пропущенном": MISSED_NOTE if missed else "",
+        "пометка о пропущенном": missed if isinstance(missed, str) else
+        MISSED_NOTE if missed else "",
         **(extra or {}),
     }
 
@@ -152,7 +155,8 @@ def _html(kind: str, text: str, url: str) -> str:
     return f"<b>{escape(text)}</b>" if kind == "bold" and text.strip() else escape(text)
 
 
-def build_card(group: Group, title: str, missed: bool = False, template: str | None = None,
+def build_card(group: Group, title: str, missed: bool | str = False,
+               template: str | None = None,
                extra: dict[str, str] | None = None) -> list[str]:
     """HTML messages of at most LIMIT visible characters each."""
     pieces = segments(template or DEFAULT_TEMPLATE, card_values(group, title, missed, extra))

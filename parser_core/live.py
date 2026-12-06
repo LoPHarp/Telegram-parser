@@ -34,8 +34,12 @@ class BotRun:
     pipeline: Pipeline
     outbox: Outbox
 
-    def listens(self, bare_chat_id: int) -> bool:
-        return any(_bare(c) == bare_chat_id for c in self.config.chats)
+    def listens(self, bare_chat_id: int, topic_id: int | None = None) -> bool:
+        for chat in self.config.chats:
+            if _bare(chat) == bare_chat_id:
+                topics = self.config.topics.get(str(chat))
+                return not topics or topic_id is None or topic_id in topics
+        return False
 
 
 class Live:
@@ -185,7 +189,8 @@ class Live:
         missed = any(key in self._missed for key in keys)
         downloads: dict = {}  # downloaded once, even if several schemes send the card
         for run in list(self.bots.values()):  # a started group is finished for every bot
-            if not run.listens(group.first.chat_id) or (missed and not self._wants_missed(
+            if not run.listens(group.first.chat_id, group.first.topic_id) or (
+                    missed and not self._wants_missed(
                     run, group)):
                 continue
             try:

@@ -19,6 +19,7 @@ class Message:
     chat_type: str = ""
     chat_username: str = ""  # public chats only
     author_username: str = ""
+    topic_id: int | None = None  # in a group with topics: which topic
 
 
 @dataclass

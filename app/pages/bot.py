@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from ..chat_list import ChatList
 from ..setup_steps import BotStep
-from ..widgets import NavButton, Page, ToggleRow, button, label, restyle, row
+from ..widgets import NavButton, Page, ToggleRow, button, label, plural, restyle, row, spaced
 from .blocks import BlocksPage
 from .card import CardPage
 from .filters import FiltersPage
@@ -88,6 +88,25 @@ class BotSettingsPage(Page):
         self.box.addLayout(row(label("За сколько последних часов", "text"), self.hours, None))
         self.box.addWidget(label("Заказы старше обычно уже кто-то забрал.", "muted"))
 
+        self.box.addSpacing(8)
+        self.box.addWidget(label("Перепроверить сообщения", "section"))
+        self.box.addWidget(label(
+            "Прогнать через эту схему сообщения из её чатов за последние дни. Пригодится, если "
+            "поменяли нейросети или подключили к боту новых людей. Уже присланные карточки не "
+            "повторятся.", "muted", wrap=True))
+        self.days = QSpinBox(minimum=1, maximum=14, suffix=" дн.")
+        self.days.setValue(7)
+        self.days.setFixedWidth(120)
+        self.find = button("Найти сообщения", "", self._find)
+        self.box.addLayout(row(label("За последние", "text"), self.days, self.find, None))
+        self.found = label("", "text", wrap=True)
+        self.start = button("Проверить", "main", self._start)
+        self.cancel = button("Отмена", "", self._cancel_found)
+        self.stop = button("Остановить", "", lambda: self.core.ask(self, "recheck_stop"))
+        self.box.addWidget(self.found)
+        self.box.addLayout(row(self.start, self.cancel, self.stop, None))
+        self._recheck_view("idle")
+
         self.box.addSpacing(18)
         self.delete = button("Удалить схему", "danger", self._ask_delete)
         self.sure = label("Схема, её чаты и настройки пропадут. Журнал останется в файлах. "
@@ -113,6 +132,8 @@ class BotSettingsPage(Page):
     def on_event(self, kind: str, data) -> None:
         if self.step.isVisible():
             self.step.on_event(kind, data)
+        if kind == "recheck" and data["bot"] == self.bot_id:
+            self._progress(data)
 
     def refresh(self) -> None:
         self.core.ask(self, "bot", self.bot_id, done=self.show_data)
@@ -147,6 +168,70 @@ class BotSettingsPage(Page):
                       done=lambda _: (self.name_note.setText("Сохранено"), self.renamed.emit(name)),
                       failed=lambda text: (restyle(self.name_note, "error"),
                                            self.name_note.setText(text)))
+
+    # --- checking the last days again ---
+
+    def _recheck_view(self, state: str) -> None:
+        """idle, finding, found, running."""
+        self.find.setEnabled(state in ("idle", "found"))
+        self.days.setEnabled(state in ("idle", "found"))
+        self.found.setVisible(state != "idle" or bool(self.found.text()))
+        self.start.setVisible(state == "found")
+        self.cancel.setVisible(state == "found")
+        self.stop.setVisible(state == "running")
+
+    def _find(self) -> None:
+        self._say_found("Читаю чаты… В больших чатах это займёт минуту.", "muted")
+        self._recheck_view("finding")
+        self.core.ask(self, "recheck_find", self.bot_id, self.days.value(), done=self._show_found,
+                      failed=lambda text: (self._say_found(text, "error"),
+                                           self._recheck_view("idle")))
+
+    def _show_found(self, data: dict) -> None:
+        if not data["groups"]:
+            self._say_found(f"За {data['days']} дн. нет сообщений, которые схема ещё не "
+                            "присылала.", "text")
+            self._recheck_view("idle")
+            return
+        words = (f"Нашлось {spaced(data['messages'])} "
+                 f"{plural(data['messages'], 'сообщение', 'сообщения', 'сообщений')} в "
+                 f"{data['chats']} {plural(data['chats'], 'чате', 'чатах', 'чатах')}. "
+                 f"До нейросетей дойдут {spaced(data['to_ai'])}, остальные бесплатно отсеют "
+                 "фильтры. ")
+        words += ("Нейросети не понадобятся." if not data["to_ai"] else
+                  f"Это будет стоить не больше примерно {money(data['cost'])}.")
+        self._say_found(words, "text")
+        self._recheck_view("found")
+
+    def _start(self) -> None:
+        self._recheck_view("running")
+        self._say_found("Начинаю…", "muted")
+        self.core.ask(self, "recheck_start", self.bot_id,
+                      failed=lambda text: (self._say_found(text, "error"),
+                                           self._recheck_view("idle")))
+
+    def _cancel_found(self) -> None:
+        self.found.clear()
+        self._recheck_view("idle")
+
+    def _progress(self, data: dict) -> None:
+        cards = f"{data['sent']} {plural(data['sent'], 'карточка', 'карточки', 'карточек')}"
+        if not data["finished"]:
+            self._recheck_view("running")
+            self._say_found(f"Проверено {data['done']} из {data['total']}, прислано {cards}.",
+                            "text")
+            return
+        self._recheck_view("idle")
+        if data["error"]:
+            self._say_found(f"{data['error']} Проверено {data['done']} из {data['total']}, "
+                            f"прислано {cards}.", "warn")
+        else:
+            self._say_found(f"Готово: проверено {data['done']}, прислано {cards}.", "good")
+
+    def _say_found(self, text: str, kind: str) -> None:
+        restyle(self.found, kind)
+        self.found.setText(text)
+        self.found.show()
 
     # --- the Telegram bot ---
 
@@ -267,6 +352,8 @@ class BotPage(QWidget):
     def open(self, number: int, force: bool = False) -> None:
         page = self.sections[number][2]
         if not force and page is self.stack.currentWidget():
+            if hasattr(page, "on_reselect"):  # e.g. from a block back to the list of blocks
+                page.on_reselect()
             return
         self.leave()
         self.nav.button(number).setChecked(True)
@@ -313,3 +400,7 @@ class NewBotPage(Page):
         self.make.setEnabled(False)
         self.core.ask(self, "add_bot", self.name.text(), done=self.created.emit,
                       failed=lambda text: (self.make.setEnabled(True), self.error.setText(text)))
+
+
+def money(dollars: float) -> str:
+    return "меньше цента" if dollars < 0.01 else f"${dollars:.2f}"

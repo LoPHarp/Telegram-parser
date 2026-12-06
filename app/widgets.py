@@ -2,6 +2,8 @@
 import time
 
 from PySide6.QtCore import (
+    QEvent,
+    QObject,
     Property,
     QEasingCurve,
     QPoint,
@@ -14,6 +16,10 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -402,3 +408,22 @@ def ago(moment: float, now: float | None = None) -> str:
 
 def spaced(number: int) -> str:
     return f"{number:,}".replace(",", " ")
+
+
+class WheelGuard(QObject):
+    """The mouse wheel scrolls the page, not a dropdown or a number the pointer passes over.
+
+    Without it, scrolling a long form quietly changes «= да» to «= нет» and the like.
+    A dropdown or a number field reacts to the wheel only after it was clicked.
+    """
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Wheel and isinstance(watched, (QComboBox, QAbstractSpinBox)) \
+                and not watched.hasFocus():
+            area = watched.parent()
+            while area is not None and not isinstance(area, QAbstractScrollArea):
+                area = area.parent()
+            if area is not None:
+                QApplication.sendEvent(area.verticalScrollBar(), event)
+            return True
+        return False

@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from . import icons, theme
-from .widgets import ToggleRow, button, clear, label, plural, scrolled
+from .widgets import Flow, ToggleRow, button, clear, label, plural, scrolled
 
 
 class ChatList(QWidget):
@@ -63,10 +63,17 @@ class ChatList(QWidget):
         self._say("" if chats else "В этом аккаунте пока нет групп и каналов. "
                                    "Вступите в них в Telegram и обновите список.")
         for chat in sorted(chats, key=lambda c: not c["on"]):
-            line = ToggleRow(chat["title"], "Канал" if chat["channel"] else "Группа", chat["on"])
+            kind = "Канал" if chat["channel"] else (
+                "Группа с темами" if chat.get("topics") else "Группа")
+            line = ToggleRow(chat["title"], kind, chat["on"])
             line.changed.connect(lambda on, c=chat["id"], w=line: self._switch(c, on, w))
             self.rows.append((chat["title"].lower(), line))
             self.list.addWidget(line)
+            if chat.get("topics"):
+                line.topics = TopicChips(self.core, self, chat["id"], chat["topics"])
+                line.topics.setVisible(chat["on"])
+                line.layout().itemAt(0).layout().addWidget(line.topics)
+                line.changed.connect(line.topics.setVisible)
         self.list.addStretch()
         self._filter(self.search.text())
         self._counted()
@@ -91,3 +98,50 @@ class ChatList(QWidget):
         text = text.strip().lower()
         for title, line in self.rows:
             line.setVisible(text in title)
+
+
+class TopicChips(QWidget):
+    """Which topics of a group with topics the scheme reads: all, or the chosen ones."""
+
+    def __init__(self, core, owner, chat_id: int, topics: list[dict]):
+        super().__init__()
+        self.core, self.owner, self.chat_id = core, owner, chat_id
+        self.chosen = {t["id"] for t in topics if t["on"]}
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 8, 0, 0)
+        box.setSpacing(6)
+        self.hint = label("", "muted", wrap=True)
+        box.addWidget(self.hint)
+        holder = QWidget()
+        flow = Flow(6)
+        holder.setLayout(flow)
+        self.all = button("Все темы", "chip", self._all)
+        self.all.setCheckable(True)
+        flow.addWidget(self.all)
+        self.chips = {}
+        for topic in topics:
+            chip = button(topic["title"], "chip", lambda t=topic["id"]: self._toggle(t))
+            chip.setCheckable(True)
+            self.chips[topic["id"]] = chip
+            flow.addWidget(chip)
+        box.addWidget(holder)
+        self._draw()
+
+    def _draw(self) -> None:
+        self.all.setChecked(not self.chosen)
+        for topic, chip in self.chips.items():
+            chip.setChecked(topic in self.chosen)
+        self.hint.setText("Читаю все темы. Нажмите на тему, чтобы читать только её."
+                          if not self.chosen else "Читаю только отмеченные темы.")
+
+    def _toggle(self, topic: int) -> None:
+        self.chosen ^= {topic}
+        self._save()
+
+    def _all(self) -> None:
+        self.chosen = set()
+        self._save()
+
+    def _save(self) -> None:
+        self._draw()
+        self.core.ask(self, "set_topics", self.owner.bot_id, self.chat_id, sorted(self.chosen))

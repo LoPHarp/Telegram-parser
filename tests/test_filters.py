@@ -122,3 +122,18 @@ def test_ignored_words_and_phrases():
     assert reason(filters, group("Потерялся кот, помогите")) == "stop_word"
     assert reason(filters, group("Потёк котёл, нужен мастер")) is None
     assert Filters(BotConfig(), State()).stop_word("что угодно") == ""
+
+
+def test_password_storage_is_asked_again_after_a_garbled_answer(monkeypatch):
+    import keyring
+    from parser_core.config import Secrets
+    answers = [UnicodeDecodeError("utf-8", b"\xb6", 0, 1, "bad"), "секрет"]
+
+    def get_password(service, name):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(keyring, "get_password", get_password)
+    assert Secrets().get("x") == "секрет"
