@@ -28,3 +28,6 @@ dist/
 
 # Built icon
 packaging/icon.ico
+
+# Local launcher with this computer's paths
+*.desktop
