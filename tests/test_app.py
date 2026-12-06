@@ -394,14 +394,14 @@ def test_last_days_are_checked_again_after_seeing_the_price(make):
     settings = window.bot.settings
     assert settings.start.isHidden()
     settings.days.setValue(3)
-    settings.find.click()
+    settings.find_button.click()
     wait(200)
     assert f"{spaced(1284)} сообщения в 3 чатах" in settings.found.text()
     assert "$0.38" in settings.found.text() and not settings.start.isHidden()
     settings.start.click()
     wait(600)
     assert settings.found.text() == "Готово: проверено 3, прислано 1 карточка."
-    assert settings.start.isHidden() and settings.find.isEnabled()
+    assert settings.start.isHidden() and settings.find_button.isEnabled()
 
 
 def test_gear_opens_general_settings(make):

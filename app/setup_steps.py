@@ -210,9 +210,9 @@ class BotStep(Step):
         waiting.setSpacing(14)
         self.guide = label("", "text", wrap=True)
         waiting.addWidget(self.guide)
-        self.open = button("Открыть бота", "main", lambda: open_link(
+        self.open_button = button("Открыть бота", "main", lambda: open_link(
             f"https://t.me/{self._username}"))
-        waiting.addLayout(row(self.open, None))
+        waiting.addLayout(row(self.open_button, None))
         self.found = label("", "strong", wrap=True)
         waiting.addWidget(self.found)
         self.yes = button("Да, слать сюда", "main", self._choose)
@@ -265,7 +265,7 @@ class BotStep(Step):
         if self._chat:
             self._refused.add(self._chat)
         self._chat = None
-        self.open.show()
+        self.open_button.show()
         self.found.setText("Жду сообщение боту…")
         restyle(self.found, "muted")
         self.yes.hide()
@@ -275,7 +275,7 @@ class BotStep(Step):
         place = (data[0], data[2]) if kind == "bot_chat" else None
         if kind == "bot_chat" and not self._chat and place not in self._refused:
             self._chat = place
-            self.open.hide()
+            self.open_button.hide()
             where = f"«{data[1]}», тема «{data[3]}»" if data[2] else f"«{data[1]}»"
             self.found.setText(f"Боту написали из {where}. Слать заказы сюда?")
             restyle(self.found, "strong")
