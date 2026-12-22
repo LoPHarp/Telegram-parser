@@ -84,7 +84,7 @@ class Live:
         wanted = self.wanted()
         self.chats = [c for c in await self.all_chats() if c.id in wanted]
         if not self.chats:
-            raise NoChats("Не выбраны чаты. Выполните: python -m parser_core chats")
+            raise NoChats("Не выбраны чаты. Выберите их в окне программы: python -m app")
         if len(self.chats) < len(wanted):
             self.say(f"Часть чатов не найдена: {len(wanted) - len(self.chats)} "
                      "(аккаунт из них вышел?)")

@@ -100,7 +100,7 @@ async def login(config: Config) -> None:
     await client.connect()
     try:
         if saved and await client.is_user_authorized():
-            print("Вы уже вошли. Дальше: python -m parser_core chats")
+            print("Вы уже вошли. Чаты выбираются в окне программы: python -m app")
             return
         await qr_login(client, show_qr, ask_password)
         set_session(client.session.save())

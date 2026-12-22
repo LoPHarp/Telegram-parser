@@ -231,8 +231,8 @@ class BlockEditor(QWidget):
             self.cache.addItem(text, key)
         box.addWidget(label("Кэш", "strong"))
         box.addLayout(row(self.cache, None))
-        box.addWidget(label("Нужен ли он, подскажет страница «Нужен ли кэш» в общих "
-                            "настройках: она считает по настоящим паузам между вызовами.",
+        box.addWidget(label("Нужен ли он, подскажет страница «Нужен ли кэш» в "
+                            "статистике: она считает по настоящим паузам между вызовами.",
                             "faint", wrap=True))
         box.addWidget(label("Задание для нейросети", "strong"))
         self.prompt = QPlainTextEdit()
