@@ -102,7 +102,7 @@ def card_values(group: Group, title: str, missed: bool | str = False,
         "автор": m.author_name[:100],
         "ник автора": f"@{m.author_username}" if m.author_username else "",
         "чат": m.chat_title[:100],
-        "текст": group.text,
+        "текст": group.shown,
         "написать человеку": author_link(m) or "",
         "перейти к сообщению": message_link(m) or "",
         "ссылка на сообщение": message_link(m) or "",
@@ -168,7 +168,7 @@ def build_card(group: Group, title: str, missed: bool | str = False,
     """HTML messages of at most LIMIT visible characters each. head: a bold line on top."""
     pieces = segments(template or DEFAULT_TEMPLATE, card_values(group, title, missed, extra))
     if not any(text.strip() for _, text, _ in pieces):
-        pieces = [("plain", group.text or title, "")]  # the template showed nothing
+        pieces = [("plain", group.shown or title, "")]  # the template showed nothing
     if head:
         pieces = [("bold", head, ""), ("plain", "\n\n", "")] + pieces
     parts: list[list[tuple[str, str, str]]] = [[]]

@@ -386,6 +386,10 @@ def test_recheck_settings_are_saved_and_apply_at_once(world):
         assert live.recheck_changes is True and live.splice_max_seconds == 600
         with pytest.raises(UserError):
             await engine.update({"splice_max_seconds": 0})
+        await engine.update({"splice_max_messages": 3})
+        assert live.splice_max_messages == 3
+        with pytest.raises(UserError):
+            await engine.update({"splice_max_messages": 0})
 
     world.run(scenario)
 

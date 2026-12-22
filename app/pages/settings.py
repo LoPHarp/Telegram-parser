@@ -134,10 +134,13 @@ class SettingsPage(Page):
         self.account_name.setText(data["account"] or "Аккаунт подключён")
         self.awake.toggle.set_quietly(data["keep_awake"])
         self.watch.toggle.set_quietly(data["watch_changes"])
-        if not self._window_timer.isActive():  # not while a new number is being typed
-            self.window_minutes.blockSignals(True)
-            self.window_minutes.setValue(round(data["splice_max_seconds"] / 60))
-            self.window_minutes.blockSignals(False)
+        for field, timer, value in (
+                (self.window_minutes, self._window_timer, round(data["splice_max_seconds"] / 60)),
+                (self.max_messages, self._messages_timer, data["splice_max_messages"])):
+            if not timer.isActive():  # not while a new number is being typed
+                field.blockSignals(True)
+                field.setValue(value)
+                field.blockSignals(False)
         self.recheck.toggle.set_quietly(data["recheck_changes"])
         self.auto.toggle.set_quietly(self.autostart.enabled())
         self.auto.toggle.setEnabled(self.autostart.supported)
@@ -202,8 +205,17 @@ class SettingsPage(Page):
         self.window_minutes.valueChanged.connect(lambda _: self._window_timer.start())
         box.addLayout(row(label("Дописанное считать продолжением заказа в течение", "text"),
                           self.window_minutes, None))
+        self.max_messages = QSpinBox(minimum=1, maximum=20, suffix=" сообщ.")
+        self.max_messages.setFixedWidth(120)
+        self._messages_timer = QTimer(self, singleShot=True, interval=600)
+        self._messages_timer.timeout.connect(
+            lambda: self._save(splice_max_messages=self.max_messages.value()))
+        self.max_messages.valueChanged.connect(lambda _: self._messages_timer.start())
+        box.addLayout(row(label("Сообщений автора в одной карточке не больше", "text"),
+                          self.max_messages, None))
         box.addWidget(label("Время идёт от первого сообщения автора. Ждать программа не будет: "
-                            "заказ приходит сразу, а дописанное добавляется в его карточку.",
+                            "заказ приходит сразу, а дописанное добавляется в его карточку. "
+                            "Если сообщений больше, в конце карточки будет «…».",
                             "muted", wrap=True))
         box.addWidget(label("Цены", "section"))
         self.price_grid = QGridLayout()

@@ -178,7 +178,7 @@ class Live:
         missed = await self.source.messages_after(chat, last, since)
         # what came while the computer was off is all here: glue it before asking the AI
         window = self.config.splice_max_seconds
-        splicer, groups = Splicer(window, window), []
+        splicer, groups = Splicer(window, window, self.config.splice_max_messages), []
         for message in missed:
             if self._take(message, True):
                 groups += splicer.add(message)
@@ -233,7 +233,8 @@ class Live:
                 await self.catch_up()
 
     async def _handle(self, group: Group) -> None:
-        keys = [(m.chat_id, m.msg_id) for m in group.messages]
+        chat_id = group.first.chat_id
+        keys = [(chat_id, msg_id) for msg_id in group.msg_ids + group.skipped]
         missed = any(key in self._missed for key in keys)
         downloads: dict = {}  # downloaded once, even if several schemes send the card
         for run in list(self.bots.values()):  # a started group is finished for every bot
@@ -242,9 +243,7 @@ class Live:
                     run, group)):
                 continue
             if row := self._glue_target(run, group):
-                old = Group.unpack(row["payload"])
-                more = [m for m in group.messages if m.msg_id not in old.msg_ids]
-                await self._redo(run, row, Group(old.messages + more), "glue", missed)
+                await self._glue(run, row, group, missed)
                 continue
             try:
                 decision = await run.pipeline.process(group)
@@ -282,6 +281,19 @@ class Live:
         if old.first.topic_id != m.topic_id or max(old.msg_ids) >= m.msg_id:
             return None
         return row
+
+    async def _glue(self, run: BotRun, row, group: Group, missed: bool) -> None:
+        """Adds what fits to the earlier message; the rest is only «…» on its card."""
+        whole = Group.unpack(row["payload"])
+        had_more, known = whole.more, set(whole.msg_ids)
+        added = [whole.add(m, self.config.splice_max_messages) for m in group.messages
+                 if m.msg_id not in known]
+        whole.more = whole.more or group.more
+        if any(added) or (row["reason"] == "pending_ai" and whole.more != had_more):
+            await self._redo(run, row, whole, "glue", missed)
+        elif whole.more != had_more:
+            card = self.state.card_of(row["id"], run.config.id)
+            await self._refresh_free(run, row, whole, "glue", card)
 
     async def _redo(self, run: BotRun, row, group: Group, kind: str,
                     missed: bool = False) -> None:
@@ -333,13 +345,15 @@ class Live:
         self.state.commit()
 
     async def _refresh_free(self, run: BotRun, row, group: Group, kind: str, card) -> None:
-        """Rechecks are off: the card follows the message, the AI's answers stay as they were."""
+        """The AI is not asked: the card follows the message, the answers stay as they were."""
         values = run.pipeline.keep(group, row, kind)
-        self._watch(group, "sent")
+        self._watch(group, row["reason"])
+        head = GLUED_HEAD if kind == "glue" else EDITED_HEAD
+        if row["reason"] != "sent":
+            head = NOT_ORDER_HEAD
         if card and not card["deleted"]:
             try:
-                await run.outbox.refresh(card["id"], group, card["title"], values,
-                                         GLUED_HEAD if kind == "glue" else EDITED_HEAD)
+                await run.outbox.refresh(card["id"], group, card["title"], values, head)
             except BotError as e:
                 self.on_event("problem", ("bot", (run.config.id, e)))
                 self.say(f"Бот не смог обновить карточку: {e}")
@@ -364,7 +378,7 @@ class Live:
             old = Group.unpack(row["payload"])
             messages = [(message or dataclasses.replace(m, text=text)) if m.msg_id == msg_id
                         else m for m in old.messages]
-            group = Group(messages)
+            group = Group(messages, old.more)
             if text_hash(group.text) == row["text_hash"]:
                 continue  # a picture or the look changed, not the words
             await self._redo(run, row, group, "edit")
@@ -384,7 +398,7 @@ class Live:
             old = Group.unpack(row["payload"])
             rest = [m for m in old.messages if m.msg_id not in ids]
             if rest:  # one part of a glued message is gone: the rest is an edited message
-                await self._redo(run, row, Group(rest), "edit")
+                await self._redo(run, row, Group(rest, old.more), "edit")
                 continue
             self.state.mark_deleted(journal_id)
             self.state.add_change(int(self.clock()), bot_id, journal_id, "delete",

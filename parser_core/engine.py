@@ -562,7 +562,8 @@ class Engine:
             if number:
                 await asyncio.sleep(1)  # Telegram dislikes many requests at once
             messages += await self.live.source.messages_after(chat, 0, since)
-        splicer = Splicer(self.config.splice_quiet_seconds, self.config.splice_max_seconds)
+        splicer = Splicer(self.config.splice_quiet_seconds, self.config.splice_max_seconds,
+                          self.config.splice_max_messages)
         groups = []
         for message in sorted(messages, key=lambda m: m.date):
             groups += splicer.add(message)
@@ -683,15 +684,18 @@ class Engine:
             "watch_changes": self.config.watch_changes,
             "recheck_changes": self.config.recheck_changes,
             "splice_max_seconds": self.config.splice_max_seconds,
+            "splice_max_messages": self.config.splice_max_messages,
         }
 
     async def update(self, values: dict) -> None:
         """Saves general settings."""
         if unknown := set(values) - {"keep_awake", "watch_changes", "recheck_changes",
-                                     "splice_max_seconds"}:
+                                     "splice_max_seconds", "splice_max_messages"}:
             raise ValueError(f"not a general setting: {', '.join(sorted(unknown))}")
         if not 60 <= values.get("splice_max_seconds", 60) <= 3600:
             raise UserError("Время для дописанных сообщений: от 1 до 60 минут.")
+        if not 1 <= values.get("splice_max_messages", 1) <= 20:
+            raise UserError("Сообщений в одной карточке: от 1 до 20.")
         update_config(self.config_path, **values)
         for name, value in values.items():
             setattr(self.config, name, value)

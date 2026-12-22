@@ -36,6 +36,8 @@ class Group:
     """One or several messages of one author glued together."""
 
     messages: list[Message] = field(default_factory=list)
+    more: bool = False  # the author wrote more than fits: the card ends with «…»
+    skipped: list[int] = field(default_factory=list)  # ids of those just left out; not kept
 
     @property
     def first(self) -> Message:
@@ -50,12 +52,33 @@ class Group:
         return "\n".join(m.text.strip() for m in self.messages if m.text.strip())
 
     @property
+    def shown(self) -> str:
+        """The text for the card."""
+        return f"{self.text}\n…" if self.more else self.text
+
+    def add(self, message: Message, limit: int | None = None) -> bool:
+        """Glues one more message, if there is room. An album counts as one message."""
+        same_album = message.grouped_id is not None and any(
+            m.grouped_id == message.grouped_id for m in self.messages)
+        size = len({m.grouped_id or -m.msg_id for m in self.messages})
+        if same_album or not self.more and (limit is None or size < limit):
+            self.messages.append(message)
+            return True
+        self.more = True
+        self.skipped.append(message.msg_id)
+        return False
+
+    @property
     def msg_ids(self) -> list[int]:
         return [m.msg_id for m in self.messages]
 
     def pack(self) -> str:
-        return json.dumps([asdict(m) for m in self.messages], ensure_ascii=False)
+        messages = [asdict(m) for m in self.messages]
+        return json.dumps({"messages": messages, "more": True} if self.more else messages,
+                          ensure_ascii=False)
 
     @classmethod
     def unpack(cls, payload: str) -> "Group":
-        return cls([Message(**m) for m in json.loads(payload)])
+        data = json.loads(payload)  # a list of messages, or a dict if there were more
+        more = isinstance(data, dict)
+        return cls([Message(**m) for m in (data["messages"] if more else data)], more)

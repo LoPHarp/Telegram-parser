@@ -563,9 +563,11 @@ def test_recheck_switch_and_continuation_time(make):
     assert not page.recheck.toggle.isChecked() and page.window_minutes.value() == 5
     page.recheck.toggle.toggle()
     page.window_minutes.setValue(12)
+    page.max_messages.setValue(3)
     wait(900)
     assert engine.values["recheck_changes"] is True
     assert engine.values["splice_max_seconds"] == 720
+    assert engine.values["splice_max_messages"] == 3
 
 
 # the demo, but it says when its window is up and Ctrl+C is being listened for

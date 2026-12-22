@@ -3,8 +3,10 @@ from .models import Group, Message
 
 
 class Splicer:
-    def __init__(self, quiet_seconds: int = 25, max_seconds: int = 300):
+    def __init__(self, quiet_seconds: int = 25, max_seconds: int = 300,
+                 max_messages: int | None = None):
         self.quiet = quiet_seconds
+        self.max_messages = max_messages
         self.max = max_seconds
         self._pending: dict[tuple, Group] = {}
 
@@ -21,7 +23,7 @@ class Splicer:
             done.append(self._pending.pop(key))
             group = None
         if group:
-            group.messages.append(msg)
+            group.add(msg, self.max_messages)
         else:
             self._pending[key] = Group([msg])
         return done

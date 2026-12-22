@@ -88,6 +88,7 @@ def _load_bot(raw: dict) -> BotConfig:
 class Config:
     splice_quiet_seconds: int = 25
     splice_max_seconds: int = 300
+    splice_max_messages: int = 5  # the first one included; the rest is «…» in the card
     api_id: int | None = None  # from my.telegram.org
     api_hash: str = ""
     keep_awake: bool = True  # do not let the computer fall asleep

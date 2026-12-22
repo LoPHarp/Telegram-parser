@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+import pytest
+
 from parser_core.blocks import Answer
 from parser_core.cards import (DELETED_HEAD, EDITED_HEAD, FOUND_AFTER_EDIT, GLUED_HEAD,
                                NOT_ORDER_HEAD)
@@ -327,3 +329,103 @@ def test_long_card_that_grows_is_sent_again():
     edits = [p for m, p in fake.calls if m == "editMessageText"]
     assert len(edits) == 1 and edits[0]["text"].startswith("<b>🔁")
     assert len(fake.sent()) == 3  # the old one, and the new card in two parts
+
+
+def chatter(source, live, clock, count, start=1, **more):
+    """The order and then «часть 2», «часть 3»… up to `count` messages, 10 seconds apart."""
+    for n in range(start, count + 1):
+        source.push(order(100 + n, "Нужна плитка в ванной" if n == 1 else f"часть {n}",
+                          date=NOW + n * 10, **more))
+        step(live, clock)
+
+
+def edits_of(fake):
+    return [p["text"] for m, p in fake.calls if m == "editMessageText"]
+
+
+@pytest.mark.parametrize("recheck", [False, True])
+def test_a_card_takes_five_messages_and_then_dots(recheck):
+    live, source, fake, ai, clock = make(recheck)
+    chatter(source, live, clock, 5)
+    assert "часть 5" in edits_of(fake)[-1] and "…" not in edits_of(fake)[-1]
+    asked = len(ai.asked)
+    assert asked == (6 if recheck else 2)
+    chatter(source, live, clock, 6, start=6)
+    last = edits_of(fake)[-1]
+    assert "часть 5\n…" in last and "часть 6" not in last
+    count = len(edits_of(fake))
+    assert count == 5
+    chatter(source, live, clock, 8, start=7)
+    assert len(edits_of(fake)) == count and len(fake.sent()) == 1  # nothing more happens
+    assert len(ai.asked) == asked and len(live.state.recent(9)) == 1
+    assert live.state.is_seen(10, 108) and live.state.last_id(10) == 108
+
+
+def test_extra_messages_do_not_touch_the_card_and_the_dots_stay():
+    live, source, fake, ai, clock = make(recheck=False)
+    chatter(source, live, clock, 7)
+    count = len(edits_of(fake))
+    edit(source, order(106, "часть 6", date=NOW + 60), "совсем другое")
+    source.delete(10, [107])
+    step(live, clock)
+    assert len(edits_of(fake)) == count
+    edit(source, order(102, "часть 2", date=NOW + 20), "часть 2 исправлена")
+    step(live, clock)
+    last = edits_of(fake)[-1]
+    assert "часть 2 исправлена" in last and "часть 5\n…" in last
+    source.delete(10, [103])  # a free place is not taken by what comes later
+    step(live, clock)
+    chatter(source, live, clock, 8, start=8)
+    assert "часть 8" not in edits_of(fake)[-1] and "часть 5\n…" in edits_of(fake)[-1]
+    assert ai.asked == [1, 2]
+
+
+def test_after_the_window_the_author_starts_a_new_message():
+    live, source, fake, ai, clock = make(recheck=False)
+    chatter(source, live, clock, 6)
+    source.push(order(120, "Нужна плитка на кухне", date=NOW + 10 + 301))
+    step(live, clock)
+    assert len(fake.sent()) == 2 and "…" not in fake.sent()[-1]["text"]
+
+
+def test_dots_survive_a_restart():
+    live, source, fake, ai, clock = make(recheck=False)
+    chatter(source, live, clock, 6)
+    count = len(edits_of(fake))
+    again = Live(live.config, live.state, source, list(live.bots.values()),
+                 say=lambda text: None, chat_pause=0, clock=clock)
+    asyncio.run(again.start())
+    chatter(source, again, clock, 7, start=7)
+    assert len(edits_of(fake)) == count and len(fake.sent()) == 1
+
+
+def test_missed_messages_have_the_same_limit():
+    live, source, fake, ai, clock = make(recheck=False)
+    source.history = [order(100 + n, "Нужна плитка в ванной" if n == 1 else f"часть {n}",
+                            date=NOW - 100 + n) for n in range(1, 9)]
+    asyncio.run(live.catch_up())
+    step(live, clock)
+    [card] = fake.sent()
+    assert "часть 5\n…" in card["text"] and "часть 6" not in card["text"]
+    assert ai.asked == [1, 2] and live.state.last_id(10) == 108
+
+
+def test_an_album_counts_as_one_message():
+    live, source, fake, ai, clock = make(recheck=False)
+    source.push(order(101, "Нужна плитка в ванной", grouped_id=7, has_media=True))
+    for n in range(102, 109):
+        source.push(order(n, "", grouped_id=7, has_media=True))
+    step(live, clock)
+    source.push(order(109, "Район Лимассол", date=NOW + 30))
+    step(live, clock)
+    assert "Район Лимассол" in edits_of(fake)[-1] and "…" not in edits_of(fake)[-1]
+    assert len(fake.sent()) == 1
+
+
+def test_old_journal_entries_are_still_read():
+    from parser_core.models import Group
+
+    group = Group([order(101)])
+    assert group.pack().startswith("[") and Group.unpack(group.pack()) == group
+    group.more = True
+    assert Group.unpack(group.pack()).more
