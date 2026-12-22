@@ -48,10 +48,11 @@ class TextsSource(FakeSource):
 
 def make(recheck=True):
     state, clock, source, fake, ai = State(), Clock(), TextsSource(), FakeTelegram(), PickyAI()
-    bot = BotConfig(id="b1", name="Бот", chats=[CHAT_ID], bot_chat_id=CHAT)
+    bot = BotConfig(id="b1", name="Бот", chats=[CHAT_ID], bot_chat_id=CHAT,
+                    recheck_changes=recheck)
     outbox = Outbox(fake.bot, state, CHAT, bot_id="b1", config=bot)
     one = BotRun(bot, Pipeline(bot, state, ai, retry_delays=(), clock=clock), outbox)
-    live = Live(Config(bots=[bot], recheck_changes=recheck), state, source, [one], say=lambda text: None,
+    live = Live(Config(bots=[bot]), state, source, [one], say=lambda text: None,
                 chat_pause=0, clock=clock)
     asyncio.run(live.start())
     return live, source, fake, ai, clock
@@ -185,7 +186,7 @@ def test_continuation_updates_the_card_instead_of_sending_another():
 
 
 def test_rechecks_are_off_by_default():
-    assert Config().recheck_changes is False
+    assert BotConfig().recheck_changes is False
 
 
 def test_without_rechecks_an_order_card_follows_the_message_for_free():
@@ -237,7 +238,7 @@ def test_continuation_after_the_window_is_a_new_message():
     live, source, fake, ai, clock = make()
     source.push(order(101, "Нужна плитка в ванной"))
     step(live, clock)
-    late = NOW + live.config.splice_max_seconds + 1
+    late = NOW + live.bots["b1"].config.splice_max_seconds + 1
     source.push(order(102, "Нужна плитка на кухне", date=late))
     step(live, clock)
     assert len(fake.sent()) == 2 and live.state.changes() == []
@@ -429,3 +430,59 @@ def test_old_journal_entries_are_still_read():
     assert group.pack().startswith("[") and Group.unpack(group.pack()) == group
     group.more = True
     assert Group.unpack(group.pack()).more
+
+
+def make_two(first, second, history=()):
+    """Two schemes with their own settings and Telegram bots on the same chat."""
+    state, clock, source = State(), Clock(), TextsSource()
+    runs, fakes, ais = [], [], []
+    for number, settings in enumerate((first, second), 1):
+        fake, ai = FakeTelegram(), PickyAI()
+        bot = BotConfig(id=f"b{number}", chats=[CHAT_ID], bot_chat_id=CHAT, **settings)
+        runs.append(BotRun(bot, Pipeline(bot, state, ai, retry_delays=(), clock=clock),
+                           Outbox(fake.bot, state, CHAT, bot_id=bot.id, config=bot)))
+        fakes.append(fake)
+        ais.append(ai)
+    live = Live(Config(bots=[r.config for r in runs]), state, source, runs,
+                say=lambda text: None, chat_pause=0, clock=clock)
+    asyncio.run(live.start())
+    return live, source, fakes, ais, clock
+
+
+def test_two_schemes_on_one_chat_follow_their_own_settings():
+    live, source, (one, two), (ai_one, ai_two), clock = make_two(
+        {"splice_max_messages": 2, "recheck_changes": True}, {"splice_max_seconds": 15})
+    chatter(source, live, clock, 3)
+    assert "часть 2\n…" in edits_of(one)[-1] and "часть 3" not in edits_of(one)[-1]
+    assert ai_one.asked == [1, 2, 2]  # the first scheme asks again about «часть 2»
+    assert "часть 2" in edits_of(two)[-1] and "…" not in edits_of(two)[-1]
+    last = live.state.recent(1)[0]  # «часть 3» came too late for it: a message of its own
+    assert (last["bot_id"], last["text"], last["reason"]) == ("b2", "часть 3", "too_short")
+    assert ai_two.asked == [1, 2]
+
+
+def test_only_the_scheme_that_watches_follows_edits_and_deletions():
+    live, source, (one, two), ais, clock = make_two({"watch_changes": False}, {})
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    edit(source, first, "Нужна плитка в ванной и на кухне")
+    step(live, clock)
+    source.delete(10, [101])
+    step(live, clock)
+    assert edits_of(one) == [] and len(edits_of(two)) == 2
+    assert [live.state.entry(n)["deleted"] for n in (1, 2)] == [0, 1]
+
+
+def test_missed_messages_are_cut_by_each_schemes_settings():
+    live, source, (one, two), ais, clock = make_two(
+        {"splice_max_messages": 2}, {"splice_max_seconds": 60})
+    texts = {1: "Нужна плитка в ванной", 2: "часть 2", 3: "часть 3"}
+    source.history = [order(100 + n, t, date=NOW - 200 + n * 25) for n, t in texts.items()]
+    source.history.append(order(104, "Нужна плитка на кухне", date=NOW - 200 + 100))
+    asyncio.run(live.catch_up())
+    step(live, clock)
+    [card] = one.sent()
+    assert "часть 2\n…" in card["text"] and "часть 3" not in card["text"]
+    assert ["часть 3" in c["text"] for c in two.sent()] == [True, False]
+    assert "кухне" in two.sent()[1]["text"] and live.state.last_id(10) == 104

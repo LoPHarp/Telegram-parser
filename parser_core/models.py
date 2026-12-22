@@ -37,7 +37,6 @@ class Group:
 
     messages: list[Message] = field(default_factory=list)
     more: bool = False  # the author wrote more than fits: the card ends with «…»
-    skipped: list[int] = field(default_factory=list)  # ids of those just left out; not kept
 
     @property
     def first(self) -> Message:
@@ -65,7 +64,6 @@ class Group:
             self.messages.append(message)
             return True
         self.more = True
-        self.skipped.append(message.msg_id)
         return False
 
     @property

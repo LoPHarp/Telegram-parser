@@ -89,6 +89,39 @@ class BotSettingsPage(Page):
         self.box.addWidget(label("Заказы старше обычно уже кто-то забрал.", "muted"))
 
         self.box.addSpacing(8)
+        self.box.addWidget(label("Правки и дописанные сообщения", "section"))
+        self.watch = ToggleRow(
+            "Следить за правками и удалениями",
+            "Если автор исправит заказ, карточка обновится. Если удалит, карточка получит "
+            "красную пометку.")
+        self.watch.changed.connect(lambda on: self._save(watch_changes=on))
+        self.box.addWidget(self.watch)
+        self.again = ToggleRow(
+            "Проверять изменённые сообщения повторно",
+            "Выключено: нейросеть смотрит каждое сообщение один раз, правки попадают в карточку "
+            "бесплатно. Включено: после каждой правки или дописанного сообщения нейросеть "
+            "спрашивают заново, и каждый раз это стоит денег.")
+        self.again.changed.connect(lambda on: self._save(recheck_changes=on))
+        self.box.addWidget(self.again)
+        self.minutes = QSpinBox(minimum=1, maximum=60, suffix=" мин")
+        self.minutes.setFixedWidth(120)
+        self.count = QSpinBox(minimum=1, maximum=20, suffix=" сообщ.")
+        self.count.setFixedWidth(120)
+        self._more_bot = ""  # whose numbers wait to be saved: the page may show another by then
+        self._more_timer = QTimer(self, singleShot=True, interval=600)
+        self._more_timer.timeout.connect(self._save_more)
+        for field in (self.minutes, self.count):
+            field.valueChanged.connect(self._more_changed)
+        self.box.addLayout(row(label("Дописанное считать продолжением в течение", "text"),
+                               self.minutes, None))
+        self.box.addLayout(row(label("Сообщений автора в одной карточке не больше", "text"),
+                               self.count, None))
+        self.box.addWidget(label(
+            "Время идёт от первого сообщения автора. Ждать программа не будет: заказ приходит "
+            "сразу, а дописанное добавляется в его карточку. Если сообщений больше, в конце "
+            "карточки будет «…».", "muted", wrap=True))
+
+        self.box.addSpacing(8)
         self.box.addWidget(label("Перепроверить сообщения", "section"))
         self.box.addWidget(label(
             "Прогнать через эту схему сообщения из её чатов за последние дни. Пригодится, если "
@@ -153,9 +186,24 @@ class BotSettingsPage(Page):
             with QSignalBlocker(self.hours):
                 self.hours.setValue(data["catch_up_hours"])
         self.hours.setEnabled(data["catch_up"])
+        self.watch.toggle.set_quietly(data["watch_changes"])
+        self.again.toggle.set_quietly(data["recheck_changes"])
+        if not self._more_timer.isActive():
+            with QSignalBlocker(self.minutes), QSignalBlocker(self.count):
+                self.minutes.setValue(round(data["splice_max_seconds"] / 60))
+                self.count.setValue(data["splice_max_messages"])
 
     def _save(self, **values) -> None:
         self.core.ask(self, "update_bot", self.bot_id, values, done=lambda _: self.refresh())
+
+    def _more_changed(self) -> None:
+        self._more_bot = self.bot_id
+        self._more_timer.start()
+
+    def _save_more(self) -> None:
+        self.core.ask(self, "update_bot", self._more_bot, {
+            "splice_max_seconds": self.minutes.value() * 60,
+            "splice_max_messages": self.count.value()}, done=lambda _: self.refresh())
 
     def _missed_switched(self, on: bool) -> None:
         self.hours.setEnabled(on)

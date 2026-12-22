@@ -55,6 +55,12 @@ class BotConfig:
     blocks: list[Block] = field(default_factory=default_blocks)
     card: CardSettings = field(default_factory=CardSettings)  # how the card looks
     max_photos: int = 5
+    # what the author writes or changes after the first message
+    watch_changes: bool = True  # follow edits and deletions of the messages
+    # ask the AI again when a message was edited or continued: each time costs money
+    recheck_changes: bool = False
+    splice_max_seconds: int = 300  # later than this it is a new message
+    splice_max_messages: int = 5  # the first one included; the rest is «…» in the card
 
     @property
     def token_key(self) -> str:
@@ -64,7 +70,10 @@ class BotConfig:
 
 # settings of the versions before the blocks: they become the default chain
 _OLD_AI = ("crew_description", "haiku_model", "sonnet_model", "sonnet_min_confidence")
-_BOT_FIELDS = ({f.name for f in fields(BotConfig)} - {"id", "name", "active"}) | set(_OLD_AI)
+# these were the same for all schemes before each scheme got its own
+_ONCE_SHARED = {"watch_changes", "recheck_changes", "splice_max_seconds", "splice_max_messages"}
+_BOT_FIELDS = ({f.name for f in fields(BotConfig)} - {"id", "name", "active"} - _ONCE_SHARED
+               ) | set(_OLD_AI)
 
 
 def _load_bot(raw: dict) -> BotConfig:
@@ -87,14 +96,9 @@ def _load_bot(raw: dict) -> BotConfig:
 @dataclass
 class Config:
     splice_quiet_seconds: int = 25
-    splice_max_seconds: int = 300
-    splice_max_messages: int = 5  # the first one included; the rest is «…» in the card
     api_id: int | None = None  # from my.telegram.org
     api_hash: str = ""
     keep_awake: bool = True  # do not let the computer fall asleep
-    watch_changes: bool = True  # follow edits and deletions of the messages
-    # ask the AI again when a message was edited or continued: each time costs money
-    recheck_changes: bool = False
     # USD per million tokens by model: see ai.DEFAULT_PRICES; empty means those
     model_prices: dict[str, dict[str, float]] = field(default_factory=dict)
     account_name: str = ""  # the reading account, shown at the top of the window
@@ -123,6 +127,8 @@ def load_config(path: Path | str = "config.json") -> Config:
         old = {name: data.pop(name) for name in list(data) if name in _BOT_FIELDS}
         data["bots"] = [{"name": "Заказы", **old}] if old else []
         migrated = bool(old)
+    shared = {name: data.pop(name) for name in _ONCE_SHARED if name in data}
+    data["bots"] = [shared | bot for bot in data["bots"]]  # a scheme's own value wins
     known = {f.name for f in fields(Config)}
     unknown = set(data) - known
     if unknown:

@@ -92,8 +92,16 @@ class Live:
         self._listen()
         await self.catch_up()
 
+    def _watching(self) -> bool:
+        return any(run.config.watch_changes for run in self.bots.values())
+
+    def watch_changed(self) -> None:
+        """A scheme started or stopped following edits: apply it without reconnecting."""
+        if self.chats:
+            self._listen()
+
     def _listen(self) -> None:
-        if self.config.watch_changes:
+        if self._watching():
             self.source.listen(self.chats, self.on_live, on_edit=self.on_edit,
                                on_delete=self.on_delete)
         else:
@@ -168,8 +176,8 @@ class Live:
     async def _catch_up_chat(self, chat) -> None:
         bare = _bare(chat.id)
         last = self.state.last_id(bare)
-        hours = [run.config.catch_up_hours for run in self.bots.values()
-                 if run.listens(bare) and run.config.catch_up]
+        runs = [run for run in self.bots.values() if run.listens(bare) and run.config.catch_up]
+        hours = [run.config.catch_up_hours for run in runs]
         if last is None or not hours:  # a new chat: history is not touched
             self.state.set_last_id(bare, await self.source.latest_id(chat))
             self.state.commit()
@@ -177,8 +185,9 @@ class Live:
         since = self.clock() - max(hours) * 3600
         missed = await self.source.messages_after(chat, last, since)
         # what came while the computer was off is all here: glue it before asking the AI
-        window = self.config.splice_max_seconds
-        splicer, groups = Splicer(window, window, self.config.splice_max_messages), []
+        # (as widely as any scheme wants; each one then cuts it its own way, see _parts)
+        window = max(run.config.splice_max_seconds for run in runs)
+        splicer, groups = Splicer(window, window), []
         for message in missed:
             if self._take(message, True):
                 groups += splicer.add(message)
@@ -199,7 +208,7 @@ class Live:
                 await self._deleted(*data)
         if not self.stopping:
             await self._retry_one()
-        if not self.stopping and self.config.watch_changes:
+        if not self.stopping and self._watching():
             await self._check_some()
 
     async def run(self) -> None:
@@ -233,36 +242,50 @@ class Live:
                 await self.catch_up()
 
     async def _handle(self, group: Group) -> None:
-        chat_id = group.first.chat_id
-        keys = [(chat_id, msg_id) for msg_id in group.msg_ids + group.skipped]
+        keys = [(m.chat_id, m.msg_id) for m in group.messages]
         missed = any(key in self._missed for key in keys)
         downloads: dict = {}  # downloaded once, even if several schemes send the card
         for run in list(self.bots.values()):  # a started group is finished for every bot
-            if not run.listens(group.first.chat_id, group.first.topic_id) or (
-                    missed and not self._wants_missed(
-                    run, group)):
+            if not run.listens(group.first.chat_id, group.first.topic_id):
                 continue
-            if row := self._glue_target(run, group):
-                await self._glue(run, row, group, missed)
-                continue
-            try:
-                decision = await run.pipeline.process(group)
-            except AIConfigError as e:
-                decision = Decision("pending_ai", str(e))
-                decision.journal_id = self.state.log(group, decision.reason, decision.detail,
-                                                     bot_id=run.config.id)
-                self.on_event("problem", ("ai", e))
-                self.say(f"Проверьте ключ Anthropic и баланс: {e}")
-            if decision.reason == "pending_ai":
-                self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
-                                     decision.journal_id, run.config.id)
-            self._report(run, group, decision)
-            self._watch(group, decision.reason)
-            if decision.reason == "sent":
-                files = await self._attachments(run, group, downloads)
-                await self._deliver(run, group, decision, missed, files)
-            self.state.commit()
+            for part in self._parts(run, group):
+                if not missed or self._wants_missed(run, part):
+                    await self._decide(run, part, missed, downloads)
         self._finish(keys)
+
+    @staticmethod
+    def _parts(run: BotRun, group: Group) -> list[Group]:
+        """Missed messages glued by this scheme's own time and number of messages."""
+        if len(group.messages) == 1:
+            return [group]
+        window = run.config.splice_max_seconds
+        splicer, parts = Splicer(window, window, run.config.splice_max_messages), []
+        for message in group.messages:
+            parts += splicer.add(message)
+        return parts + splicer.flush_all()
+
+    async def _decide(self, run: BotRun, group: Group, missed: bool, downloads: dict) -> None:
+        """One scheme's decision on a new message, or on what continues an earlier one."""
+        if row := self._glue_target(run, group):
+            await self._glue(run, row, group, missed)
+            return
+        try:
+            decision = await run.pipeline.process(group)
+        except AIConfigError as e:
+            decision = Decision("pending_ai", str(e))
+            decision.journal_id = self.state.log(group, decision.reason, decision.detail,
+                                                 bot_id=run.config.id)
+            self.on_event("problem", ("ai", e))
+            self.say(f"Проверьте ключ Anthropic и баланс: {e}")
+        if decision.reason == "pending_ai":
+            self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
+                                 decision.journal_id, run.config.id)
+        self._report(run, group, decision)
+        self._watch(run, group, decision.reason)
+        if decision.reason == "sent":
+            files = await self._attachments(run, group, downloads)
+            await self._deliver(run, group, decision, missed, files)
+        self.state.commit()
 
     # --- continuations, edits and deletions ---
 
@@ -271,11 +294,11 @@ class Live:
         m = group.first
         if m.author_id is None or m.is_service or m.author_is_bot or m.outgoing:
             return None
-        window = self.config.splice_max_seconds
+        window = run.config.splice_max_seconds
         row = self.state.last_entry_of(run.config.id, m.chat_id, m.author_id, m.date - window)
         if row is None or row["corrected"] or row["reason"] == "service":
             return None
-        if not self.config.recheck_changes and row["reason"] not in ("sent", "pending_ai"):
+        if not run.config.recheck_changes and row["reason"] not in ("sent", "pending_ai"):
             return None  # checked and dropped for good; this one gets its own check
         old = Group.unpack(row["payload"])
         if old.first.topic_id != m.topic_id or max(old.msg_ids) >= m.msg_id:
@@ -286,7 +309,7 @@ class Live:
         """Adds what fits to the earlier message; the rest is only «…» on its card."""
         whole = Group.unpack(row["payload"])
         had_more, known = whole.more, set(whole.msg_ids)
-        added = [whole.add(m, self.config.splice_max_messages) for m in group.messages
+        added = [whole.add(m, run.config.splice_max_messages) for m in group.messages
                  if m.msg_id not in known]
         whole.more = whole.more or group.more
         if any(added) or (row["reason"] == "pending_ai" and whole.more != had_more):
@@ -304,11 +327,11 @@ class Live:
                 self.state.update_retry(retry["id"], _pack(group, missed))
             self.state.rewrite(row["id"], group, "pending_ai", row["detail"], row["verdict"])
             self.state.track(run.config.id, group, row["id"])
-            self._watch(group, "pending_ai")
+            self._watch(run, group, "pending_ai")
             self.state.commit()
             return
         card = self.state.card_of(row["id"], run.config.id)
-        if not self.config.recheck_changes:
+        if not run.config.recheck_changes:
             if row["reason"] == "sent":  # an order stays one, its card gets the new text
                 await self._refresh_free(run, row, group, kind, card)
             return
@@ -326,7 +349,7 @@ class Live:
             self.state.commit()
             return
         self._report(run, group, decision)
-        self._watch(group, decision.reason)
+        self._watch(run, group, decision.reason)
         head = GLUED_HEAD if kind == "glue" else EDITED_HEAD
         try:
             if decision.reason == "sent" and card:
@@ -347,7 +370,7 @@ class Live:
     async def _refresh_free(self, run: BotRun, row, group: Group, kind: str, card) -> None:
         """The AI is not asked: the card follows the message, the answers stay as they were."""
         values = run.pipeline.keep(group, row, kind)
-        self._watch(group, row["reason"])
+        self._watch(run, group, row["reason"])
         head = GLUED_HEAD if kind == "glue" else EDITED_HEAD
         if row["reason"] != "sent":
             head = NOT_ORDER_HEAD
@@ -373,7 +396,7 @@ class Live:
         for tracked in self._rows_of(chat_id, msg_id):
             run = self.bots.get(tracked["bot_id"])
             row = self.state.entry(tracked["journal_id"])
-            if run is None or row is None or row["deleted"] or not row["payload"]:
+            if run is None or not run.config.watch_changes or not _alive(row):
                 continue
             old = Group.unpack(row["payload"])
             messages = [(message or dataclasses.replace(m, text=text)) if m.msg_id == msg_id
@@ -393,7 +416,7 @@ class Live:
                 self.state.drop_check(tracked["chat_id"], msg_id)
         for (bot_id, journal_id), ids in gone.items():
             run, row = self.bots.get(bot_id), self.state.entry(journal_id)
-            if run is None or row is None or row["deleted"] or not row["payload"]:
+            if run is None or not run.config.watch_changes or not _alive(row):
                 continue
             old = Group.unpack(row["payload"])
             rest = [m for m in old.messages if m.msg_id not in ids]
@@ -414,8 +437,8 @@ class Live:
             self.say(f"«{old.first.chat_title}»: автор удалил сообщение")
         self.state.commit()
 
-    def _watch(self, group: Group, reason: str) -> None:
-        if not self.config.watch_changes or reason not in WATCHED:
+    def _watch(self, run: BotRun, group: Group, reason: str) -> None:
+        if not run.config.watch_changes or reason not in WATCHED:
             return
         when = int(self.clock()) + CHECK_STEPS[0]
         for m in group.messages:
@@ -504,7 +527,7 @@ class Live:
             else:
                 self.state.drop_retry(row["id"])
                 self._report(run, group, decision)
-                self._watch(group, decision.reason)
+                self._watch(run, group, decision.reason)
                 if decision.reason == "sent":
                     files = await self._attachments(run, group, {})
                     await self._deliver(run, group, decision, missed, files)
@@ -517,14 +540,15 @@ class Live:
                   3 if card.files else 0)
         if not any(m.has_media for m in group.messages) or not any(wanted):
             return []
-        if wanted not in downloads:
+        key = (tuple(group.msg_ids), wanted)
+        if key not in downloads:
             try:
-                downloads[wanted] = await self.source.attachments(
+                downloads[key] = await self.source.attachments(
                     group.first.chat_id, group.msg_ids, *wanted)
             except Exception as e:  # the card matters more than its pictures
                 self.say(f"Вложения не скачались: {type(e).__name__}")
-                downloads[wanted] = []
-        return downloads[wanted]
+                downloads[key] = []
+        return downloads[key]
 
     async def _deliver(self, run: BotRun, group: Group, decision: Decision, missed: bool,
                        files: list) -> None:
@@ -545,6 +569,11 @@ class Live:
         clock = time.strftime("%H:%M", time.localtime(group.last_date))
         self.say(f"{clock} «{group.first.chat_title}» → {run.config.name} | "
                  f"{REASONS.get(decision.reason, decision.reason)}: {text}")
+
+
+def _alive(row) -> bool:
+    """A journal entry that can still follow its message."""
+    return row is not None and not row["deleted"] and bool(row["payload"])
 
 
 def _bare(marked_id: int) -> int:

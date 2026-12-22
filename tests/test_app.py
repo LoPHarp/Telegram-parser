@@ -555,19 +555,25 @@ def test_cross_without_tray_quits(make):
     assert asked == [True]
 
 
-def test_recheck_switch_and_continuation_time(make):
+def test_each_scheme_has_its_own_recheck_settings(make):
     window, engine = make()
-    window.open_settings("ai")
+    window.open_bot("a", 5)
     wait(200)
-    page = window.settings
-    assert not page.recheck.toggle.isChecked() and page.window_minutes.value() == 5
-    page.recheck.toggle.toggle()
-    page.window_minutes.setValue(12)
-    page.max_messages.setValue(3)
+    page = window.bot.settings
+    assert not page.again.toggle.isChecked()
+    assert (page.minutes.value(), page.count.value()) == (5, 5)
+    page.again.toggle.toggle()
+    page.minutes.setValue(12)
+    page.count.setValue(3)
+    window.open_bot("b", 5)  # another scheme is opened before the numbers are saved
     wait(900)
-    assert engine.values["recheck_changes"] is True
-    assert engine.values["splice_max_seconds"] == 720
-    assert engine.values["splice_max_messages"] == 3
+    first, second = engine.bots[:2]
+    assert (first["recheck_changes"], first["splice_max_seconds"],
+            first["splice_max_messages"]) == (True, 720, 3)
+    assert (second["recheck_changes"], second["splice_max_seconds"],
+            second["splice_max_messages"]) == (False, 300, 5)
+    assert not page.again.toggle.isChecked()
+    assert (page.minutes.value(), page.count.value()) == (5, 5)
 
 
 # the demo, but it says when its window is up and Ctrl+C is being listened for
@@ -656,8 +662,7 @@ def test_cache_page_gives_advice_and_prices_are_edited(make):
     wait(400)
     settings = window.settings
     assert window.stack.currentWidget() is settings
-    edits = [w for w in settings.sections["ai"].findChildren(QLineEdit)
-             if w.isVisible() and w.objectName() != "qt_spinbox_lineedit"]
+    edits = [w for w in settings.sections["ai"].findChildren(QLineEdit) if w.isVisible()]
     assert edits and edits[0].text() == "0.1"  # Haiku's input price
     edits[0].setText("0,2")
     save = [b for b in settings.sections["ai"].findChildren(QPushButton)

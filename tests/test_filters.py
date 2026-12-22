@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from helpers import group
@@ -137,3 +139,20 @@ def test_password_storage_is_asked_again_after_a_garbled_answer(monkeypatch):
 
     monkeypatch.setattr(keyring, "get_password", get_password)
     assert Secrets().get("x") == "секрет"
+
+
+def test_once_shared_settings_move_into_every_scheme(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({
+        "api_id": 3, "watch_changes": False, "recheck_changes": True, "splice_max_seconds": 600,
+        "splice_max_messages": 7, "bots": [{"id": "a"}, {"id": "b", "splice_max_messages": 2}]}))
+    first, second = load_config(path).bots
+    assert (first.watch_changes, first.recheck_changes) == (False, True)
+    assert (first.splice_max_seconds, first.splice_max_messages) == (600, 7)
+    assert (second.splice_max_seconds, second.splice_max_messages) == (600, 2)  # its own wins
+    path.write_text(json.dumps({"api_id": 3, "splice_max_seconds": 600}))
+    config = load_config(path)
+    assert config.bots == [] and not config.migrated  # no scheme appears out of nothing
+    new = BotConfig()
+    assert (new.watch_changes, new.recheck_changes, new.splice_max_seconds,
+            new.splice_max_messages) == (True, False, 300, 5)

@@ -374,22 +374,22 @@ def test_words_apply_at_once(world):
     world.run(scenario)
 
 
-def test_recheck_settings_are_saved_and_apply_at_once(world):
+def test_recheck_settings_of_a_scheme_are_saved_and_apply_at_once(world):
     async def scenario(engine):
         await world.status("working")
-        before = await engine.settings()
-        assert before["recheck_changes"] is False and before["splice_max_seconds"] == 300
-        await engine.update({"recheck_changes": True, "splice_max_seconds": 600})
-        saved = json.loads(world.config_path.read_text(encoding="utf-8"))
+        before = await engine.bot(world.bot_id)
+        assert before["recheck_changes"] is False and before["watch_changes"] is True
+        assert (before["splice_max_seconds"], before["splice_max_messages"]) == (300, 5)
+        await engine.update_bot(world.bot_id, {
+            "recheck_changes": True, "watch_changes": False, "splice_max_seconds": 600,
+            "splice_max_messages": 3})
+        [saved] = json.loads(world.config_path.read_text(encoding="utf-8"))["bots"]
         assert saved["recheck_changes"] is True and saved["splice_max_seconds"] == 600
-        live = engine.live.config
-        assert live.recheck_changes is True and live.splice_max_seconds == 600
-        with pytest.raises(UserError):
-            await engine.update({"splice_max_seconds": 0})
-        await engine.update({"splice_max_messages": 3})
-        assert live.splice_max_messages == 3
-        with pytest.raises(UserError):
-            await engine.update({"splice_max_messages": 0})
+        live = engine.live.bots[world.bot_id].config
+        assert live.recheck_changes is True and live.splice_max_messages == 3
+        for wrong in ({"splice_max_seconds": 0}, {"splice_max_messages": 21}):
+            with pytest.raises(UserError):
+                await engine.update_bot(world.bot_id, wrong)
 
     world.run(scenario)
 

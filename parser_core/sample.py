@@ -47,7 +47,7 @@ def stratum(reason: str | None, text: str) -> str | None:
 
 
 def iter_groups(paths: list[Path], config: Config):
-    splicer = Splicer(config.splice_quiet_seconds, config.splice_max_seconds)
+    splicer = Splicer(config.splice_quiet_seconds, config.first_bot.splice_max_seconds)
     for msg in iter_all(paths):
         yield from splicer.add(msg)
     yield from splicer.flush_all()
