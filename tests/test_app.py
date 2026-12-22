@@ -555,16 +555,39 @@ def test_cross_without_tray_quits(make):
     assert asked == [True]
 
 
+# the demo, but it says when its window is up and Ctrl+C is being listened for
+DEMO = """
+import sys
+from PySide6.QtCore import QTimer
+from app import demo, system
+listen = system.quit_on_ctrl_c
+def listen_and_tell(leave):
+    QTimer.singleShot(0, lambda: print("ready", flush=True))
+    return listen(leave)
+system.quit_on_ctrl_c = listen_and_tell
+sys.exit(demo.main())
+"""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Ctrl+C is a terminal thing")
 def test_ctrl_c_closes_the_demo():
     import signal
+    import threading
 
     environment = os.environ | {"QT_QPA_PLATFORM": "offscreen"}
-    demo = subprocess.Popen([sys.executable, "-m", "app.demo"], cwd=Path(__file__).parent.parent,
-                            env=environment, stderr=subprocess.PIPE, text=True)
-    time.sleep(3)
-    demo.send_signal(signal.SIGINT)
-    assert demo.wait(timeout=10) == 0, demo.stderr.read()
+    demo = subprocess.Popen([sys.executable, "-c", DEMO], cwd=Path(__file__).parent.parent,
+                            env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+    stuck = threading.Timer(60, demo.kill)  # a slow computer may need a while to start it
+    stuck.start()
+    try:
+        assert demo.stdout.readline() == "ready\n", demo.stderr.read()
+        demo.send_signal(signal.SIGINT)
+        _, errors = demo.communicate()
+    finally:
+        stuck.cancel()
+        demo.kill()
+    assert demo.returncode == 0, errors
 
 
 def test_mouse_wheel_does_not_change_a_dropdown_while_scrolling(make):
