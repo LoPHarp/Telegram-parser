@@ -136,7 +136,7 @@ class TelegramSource:
     def __init__(self, client: TelegramClient):
         self.client = client
         self._chats: dict[int, Chat] = {}  # by bare id
-        self._handler = None
+        self._handlers: list = []
 
     async def chats(self) -> list[Chat]:
         """All groups and channels of the account. Also fills Telethon's entity cache."""
@@ -195,19 +195,55 @@ class TelegramSource:
                 result.append(Attachment(kind, data, name))
         return result
 
-    def listen(self, chats: list[Chat], callback) -> None:
-        """Replaces the previous list of chats, if there was one."""
+    def listen(self, chats: list[Chat], callback, on_edit=None, on_delete=None) -> None:
+        """Replaces the previous list of chats, if there was one.
+
+        on_edit(message): a message was edited. on_delete(bare chat id or None, ids):
+        messages were deleted; Telegram does not say the chat for ordinary groups.
+        """
         by_id = {c.id: c for c in chats}
 
         async def handler(event):
             if chat := by_id.get(event.chat_id):
                 callback(await self._convert(event.message, chat))
 
-        if self._handler:
-            self.client.remove_event_handler(self._handler)
-        self._handler = handler
+        async def edited(event):
+            if on_edit and (chat := by_id.get(event.chat_id)):
+                on_edit(await self._convert(event.message, chat))
+
+        async def deleted(event):
+            if not on_delete:
+                return
+            if event.chat_id is None:
+                on_delete(None, list(event.deleted_ids))
+            elif event.chat_id in by_id:
+                on_delete(utils.resolve_id(event.chat_id)[0], list(event.deleted_ids))
+
+        for old in self._handlers:
+            self.client.remove_event_handler(old)
+        self._handlers = [handler, edited, deleted]
         self.client.add_event_handler(
             handler, events.NewMessage(chats=list(by_id), incoming=True))
+        self.client.add_event_handler(edited, events.MessageEdited(chats=list(by_id)))
+        # no chats filter: for ordinary groups the deletion comes without a chat
+        self.client.add_event_handler(deleted, events.MessageDeleted())
+
+    async def texts(self, chat_id: int, msg_ids: list[int]) -> dict[int, str | None]:
+        """The current text of these messages (chat_id is the bare id); None: deleted.
+
+        A request for waiting is not waited out here: the caller tries later.
+        """
+        chat = self._chats.get(chat_id)
+        if chat is None:
+            return {}
+        found = await self.client.get_messages(chat.entity, ids=list(msg_ids))
+        result = {}
+        for msg_id, raw in zip(msg_ids, found):
+            if raw is None or isinstance(raw, types.MessageEmpty):
+                result[msg_id] = None
+            else:
+                result[msg_id] = getattr(raw, "message", "") or ""
+        return result
 
     async def logged_in(self) -> bool:
         return await patiently(self.client.get_me) is not None

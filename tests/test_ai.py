@@ -70,7 +70,18 @@ def test_order_goes_through_both_blocks():
     assert f"<данные>{ORDER}</данные>" in prompt and "{{" not in prompt
     assert client.requests[0]["thinking"] == {"type": "disabled"}
     assert client.requests[1]["fallbacks"] == "default"
+    # Haiku: the unchanging start of its prompt is cached, the message itself is not
+    head, tail = client.requests[0]["messages"][0]["content"]
+    assert head["cache_control"] == {"type": "ephemeral"} and "{{" not in head["text"]
+    assert ORDER in tail["text"] and "cache_control" not in tail
+    assert isinstance(prompt, str)  # Sonnet: too rare to pay off by default
     assert ai.cost() > 0
+    calls = state.calls()
+    assert [(c["model"], c["block"], c["passed"], c["rerun"]) for c in calls] == [
+        ("claude-haiku-5-5", 1, 1, ""), ("claude-sonnet-5-5", 2, 1, "")]
+    assert calls[1]["cost"] == pytest.approx((1000 * 2 + 100 * 10) / 1e6)
+    assert calls[0]["ttl"] == "5m" and calls[1]["ttl"] == "none"
+    assert all(c["journal_id"] == decision.journal_id for c in calls)
     row = state.recent(1)[0]
     assert row["reason"] == "sent"
     steps = json.loads(row["verdict"])

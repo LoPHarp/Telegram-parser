@@ -15,7 +15,8 @@ import anthropic
 from telethon.errors import AuthKeyError, UnauthorizedError
 
 from .account import check_api, qr_login
-from .ai import AI, AIConfigError
+from . import stats
+from .ai import AI, CACHE_MODES, DEFAULT_PRICES, PRICE_NAMES, AIConfigError
 from .blocks import KINDS, MODELS, OPERATORS, Block, estimate_cost
 from .bot import Bot, BotError, BotUnavailable
 from .bot_setup import bot_username, greet, writers
@@ -354,6 +355,8 @@ class Engine:
         own = self._own_bots()
         for run in runs:
             run.pipeline.filters.own_authors = own
+            if run.pipeline.ai is not None:
+                run.pipeline.ai.prices = self.config.model_prices or None
         try:
             await self._connect(client)
             source = self.source_factory(client)
@@ -527,7 +530,8 @@ class Engine:
         title = title[:57] + "…" if len(title) > 58 else title
         self.state.correct(journal_id)
         try:
-            sent = await self.outboxes[bot.id].deliver(group, title, mark="yes")
+            sent = await self.outboxes[bot.id].deliver(group, title, mark="yes",
+                                                       journal_id=journal_id)
         except BotError as e:
             raise UserError("Бот не смог прислать заказ. Подключите его заново.") from e
         self._journal_changed()
@@ -606,7 +610,8 @@ class Engine:
                 elif decision.reason == "sent":
                     files = await self.live._attachments(run, group, {})
                     await run.outbox.deliver(group, decision.detail, files, RECHECK_NOTE,
-                                             extra=decision.values)
+                                             extra=decision.values,
+                                             journal_id=decision.journal_id)
                     sent += 1
                 self.state.commit()
                 done += 1
@@ -675,15 +680,99 @@ class Engine:
             "blacklist": [(r["author_id"], r["author_name"] or "Без имени")
                           for r in self.state.blocked()],
             "has_key": bool(self.secrets.get(KEYRING_API_KEY)),
+            "watch_changes": self.config.watch_changes,
         }
 
     async def update(self, values: dict) -> None:
         """Saves general settings."""
-        if unknown := set(values) - {"keep_awake"}:
+        if unknown := set(values) - {"keep_awake", "watch_changes"}:
             raise ValueError(f"not a general setting: {', '.join(sorted(unknown))}")
         update_config(self.config_path, **values)
         for name, value in values.items():
             setattr(self.config, name, value)
+
+    # --- statistics, prices and the cache ---
+
+    async def stats(self, period: str = "all", bot_id: str | None = None) -> dict:
+        """By model, by time and what the edits cost. period: "today", "week" or "all"."""
+        now = time.time()
+        since = stats.since_of(period, now)
+        calls = self.state.calls(since, bot_id=bot_id)
+        every = self.state.calls(0, bot_id=bot_id)  # the totals by day and week need all
+        counts = self.state.counts(since, bot_id)
+        models = []
+        for row in stats.by_model(calls):
+            times = [r["ts"] for r in every if r["model"] == row["model"]]
+            chosen = [r["ts"] for r in calls if r["model"] == row["model"]]
+            models.append(row | {"per_hour": stats.per_hour(chosen, now),
+                                 "totals": stats.totals(times, now),
+                                 "gaps": stats.gaps(chosen)})
+        changes = stats.rechecks(self.state.changes(since, bot_id), calls)
+        return {"period": period, "received": counts["read"], "sent": counts["sent"],
+                "dropped": counts["dropped"], "models": models, "rechecks": changes,
+                "cost": sum(m["cost"] for m in models)}
+
+    async def calls_chart(self, model: str, start: int, unit: str = "day") -> list[int]:
+        """Calls of a model by hour of a day (unit "day") or by minute of an hour ("hour")."""
+        end = start + (86400 + 3600 if unit == "day" else 3600)  # a day may have 25 hours
+        times = [r["ts"] for r in self.state.calls(start, end, model)]
+        return stats.by_hour(times, start) if unit == "day" else stats.by_minute(times, start)
+
+    async def cache_advice(self) -> list[dict]:
+        """For each model that was asked in the last week: whether a cache pays off."""
+        now = time.time()
+        rows = self.state.calls(int(now) - 7 * 86400)
+        result = []
+        for model in sorted({r["model"] for r in rows}, key=stats._order):
+            mine = [r for r in rows if r["model"] == model]
+            result.append(stats.cache_advice(mine, now, self.config.model_prices or None)
+                          | {"name": stats.model_name(model)})
+        return result
+
+    async def prices(self) -> dict:
+        """USD per million tokens by model, as they are counted now."""
+        return {"names": PRICE_NAMES, "models": {
+            model: {"name": stats.model_name(model),
+                    **(DEFAULT_PRICES[model] | self.config.model_prices.get(model, {}))}
+            for model in DEFAULT_PRICES}}
+
+    async def set_prices(self, model: str, values: dict) -> None:
+        if model not in DEFAULT_PRICES:
+            raise ValueError(f"unknown model: {model}")
+        clean = {}
+        for name, value in values.items():
+            if name not in PRICE_NAMES:
+                raise ValueError(f"unknown price: {name}")
+            try:
+                number = float(str(value).replace(",", ".").replace("$", "").strip())
+            except ValueError:
+                raise UserError(f"«{PRICE_NAMES[name]}»: нужно число, например 0.10.") from None
+            if not 0 <= number < 10_000:
+                raise UserError(f"«{PRICE_NAMES[name]}»: такой цены не бывает.")
+            clean[name] = number
+        prices = dict(self.config.model_prices)
+        prices[model] = prices.get(model, {}) | clean
+        self.config.model_prices = prices
+        update_config(self.config_path, model_prices=prices)
+        if self.live:
+            for run in self.live.bots.values():
+                if run.pipeline.ai is not None:
+                    run.pipeline.ai.prices = prices
+
+    async def set_cache(self, model: str, mode: str) -> int:
+        """Sets the cache of every block with this model, in every scheme. How many changed."""
+        if mode not in CACHE_MODES:
+            raise ValueError(f"unknown cache mode: {mode}")
+        changed = 0
+        for bot in self.config.bots:
+            for block in bot.blocks:
+                if block.model == model and block.cache != mode:
+                    block.cache = mode
+                    changed += 1
+        if changed:
+            self._save_bots()
+            self.emit("bots")
+        return changed
 
     async def unblock(self, author_id: str) -> None:
         self.state.unblock(author_id)
@@ -935,6 +1024,8 @@ def _valid_block(block: Block, number: int) -> Block:
         raise UserError(f"{where}: выберите модель.")
     if not block.prompt.strip():
         raise UserError(f"{where}: напишите задание для нейросети.")
+    if block.cache not in CACHE_MODES:
+        block.cache = "auto"
     block.name = " ".join(block.name.split())[:60] or f"Блок {number}"
     names = set()
     for f in block.fields:

@@ -6,7 +6,7 @@ import time
 from collections.abc import Sequence
 
 from .bot import Bot, BotError, BotUnavailable
-from .cards import CardSettings, build_card, keyboard
+from .cards import MOVED_HEAD, CardSettings, build_card, keyboard, with_head
 from .models import Attachment, Group
 from .state import State
 
@@ -37,15 +37,17 @@ class Outbox:
 
     async def deliver(self, group: Group, title: str, attachments: Sequence = (),
                       missed: bool = False, mark: str = "",
-                      extra: dict[str, str] | None = None) -> bool:
+                      extra: dict[str, str] | None = None, journal_id: int | None = None,
+                      head: str = "") -> bool:
         """Saves the card first, so it survives a lost connection. True if it went out.
 
         attachments: Attachment objects (bytes alone are photos). extra: the blocks' answers
-        for the template's marks.
+        for the template's marks. journal_id: so that an edit of the message finds its card.
         """
-        parts = build_card(group, title, missed, self.card.template, extra)
+        parts = build_card(group, title, missed, self.card.template, extra, head)
         async with self._lock:
-            card_id = self.state.add_card(group, json.dumps(parts), self.bot_id)
+            card_id = self.state.add_card(group, json.dumps(parts), self.bot_id, journal_id,
+                                          title)
             if mark:
                 self.state.mark(card_id, mark)
             self.state.commit()
@@ -73,6 +75,7 @@ class Outbox:
             if item.kind in ("gif", "file"):
                 sent = await self._send_file(item)
                 reply_to = reply_to or sent
+        ids = []
         try:
             for number, part in enumerate(parts):
                 params = {**self._where(), "text": part, "parse_mode": "HTML",
@@ -82,11 +85,76 @@ class Outbox:
                                                   "allow_sending_without_reply": True}
                 if number == len(parts) - 1 and self.card.buttons:
                     params["reply_markup"] = keyboard(card_id)
-                await self.bot.call("sendMessage", params)
+                result = await self.bot.call("sendMessage", params)
+                if isinstance(result, dict) and "message_id" in result:
+                    ids.append(result["message_id"])
         except BotUnavailable:
             return False
         self.state.mark_card_sent(card_id, int(time.time()))
+        if len(ids) == len(parts):
+            self.state.set_card_messages(card_id, self.chat_id, ids)
         self.state.commit()
+        return True
+
+    async def refresh(self, card_id: int, group: Group, title: str,
+                      extra: dict[str, str] | None = None, head: str = "",
+                      missed: bool | str = False) -> bool:
+        """Rebuilds a card after the message changed and edits it in Telegram.
+
+        A card that has not gone out yet just goes out in the new form. If the new card
+        needs another number of messages, the old one says so and the new one is sent.
+        False: Telegram could not be reached or refused; the card stays as it was there.
+        """
+        parts = build_card(group, title, missed, self.card.template, extra, head)
+        async with self._lock:
+            row = self.state.card(card_id)
+            self.state.update_card(card_id, group, json.dumps(parts), title)
+            self.state.commit()
+            if row["sent_at"] is None:
+                return True  # flush() sends it as it is now
+            ids = json.loads(row["tg_ids"] or "[]")
+            if not ids:
+                return False  # sent by an older version: where it is, is unknown
+            if len(ids) == len(parts):
+                return await self._edit(card_id, row["tg_chat"], ids, parts)
+            old = json.loads(row["parts"])
+            if not await self._edit(card_id, row["tg_chat"], ids[:1],
+                                    with_head(old, MOVED_HEAD)[:1], buttons=False):
+                return False
+            return await self._send(card_id, ())
+
+    async def show_deleted(self, card_id: int, head: str) -> bool:
+        """The message is gone: the card gets a line on top and keeps its text."""
+        async with self._lock:
+            row = self.state.card(card_id)
+            parts = with_head(json.loads(row["parts"]), head)
+            self.state.update_card(card_id, None, json.dumps(parts), row["title"])
+            self.state.commit()
+            ids = json.loads(row["tg_ids"] or "[]")
+            if row["sent_at"] is None or len(ids) != len(parts):
+                return row["sent_at"] is None
+            return await self._edit(card_id, row["tg_chat"], ids[:1], parts[:1],
+                                    buttons=len(ids) == 1)
+
+    async def _edit(self, card_id: int, chat: int, ids: list[int], parts: list[str],
+                    buttons: bool = True) -> bool:
+        """Edits the card's messages; the last one keeps its buttons."""
+        try:
+            for number, (message_id, part) in enumerate(zip(ids, parts)):
+                params = {"chat_id": chat, "message_id": message_id, "text": part,
+                          "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
+                if buttons and number == len(parts) - 1 and self.card.buttons:
+                    params["reply_markup"] = keyboard(card_id)
+                try:
+                    await self.bot.call("editMessageText", params)
+                except BotError as e:
+                    if "not modified" not in str(e):
+                        raise
+        except BotUnavailable:
+            return False
+        except BotError as e:  # the card was deleted in the chat, and the like
+            log.warning("card %s not edited: %s", card_id, e)
+            return False
         return True
 
     async def _send_photos(self, photos: list[bytes]) -> int | None:

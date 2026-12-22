@@ -1,10 +1,11 @@
 """The whole funnel: free filters, then the scheme's AI blocks one by one."""
 import asyncio
 import json
+import time
 from dataclasses import asdict, dataclass
 
 from .ai import AI, AIUnavailable
-from .blocks import Answer, Block, answer_values, message_values, passes, render, title_of
+from .blocks import Answer, Block, answer_values, message_values, passes, render_prompt, title_of
 from .config import BotConfig
 from .filters import Filters
 from .models import Group
@@ -48,16 +49,19 @@ class Decision:
     steps: list[Step] | None = None
     journal_id: int | None = None
     values: dict | None = None  # the blocks' answers, for the card's marks
+    calls: list | None = None  # (block number, ai.Call, passed) of the requests made now
+    from_block: int = 0  # the first block asked now (0: the free filters ran too)
 
 
 class Pipeline:
     def __init__(self, config: BotConfig, state: State, ai: AI | None = None,
-                 retry_delays: tuple[float, ...] = (2, 8, 30)):
+                 retry_delays: tuple[float, ...] = (2, 8, 30), clock=time.time):
         self.config = config
         self.state = state
         self.ai = ai
         self.filters = Filters(config, state)
         self.retry_delays = retry_delays
+        self.clock = clock
 
     async def process(self, group: Group) -> Decision:
         """Decides on one message and writes the decision to the journal.
@@ -72,7 +76,58 @@ class Pipeline:
             decision = await self._ask_ai(group)
         decision.journal_id = self.state.log(group, decision.reason, decision.detail,
                                              _verdict(decision), self.config.id)
+        self.state.track(self.config.id, group, decision.journal_id)
+        self._save_calls(decision, "")
         return decision
+
+    async def redo(self, group: Group, row, kind: str) -> Decision:
+        """The message was edited, lost a part or got a continuation (kind "edit" or "glue").
+
+        Only what may change is asked again: if a block stopped the message, the chain
+        goes on from that block with the earlier answers kept; if it was an order, the last
+        block is asked again to refresh the card. Anything else goes through the whole funnel.
+        "pending_ai" is not written: the caller keeps the message for a retry.
+        """
+        start = self._resume_point(row)
+        kept = json.loads(row["verdict"])[:start] if start else []
+        if start is None:
+            if dropped := self.filters.check(group):
+                decision = Decision(*dropped)
+            elif self.ai is None:
+                decision = Decision("pending_ai", "ИИ не запускался")
+            else:
+                decision = await self._ask_ai(group)
+        else:
+            decision = await self._ask_ai(group, start, kept)
+        decision.journal_id = row["id"]
+        self._save_calls(decision, kind)
+        if decision.reason != "pending_ai":
+            self.state.rewrite(row["id"], group, decision.reason, decision.detail,
+                               _verdict(decision))
+            self.state.add_change(int(self.clock()), self.config.id, row["id"], kind,
+                                  row["reason"], decision.reason, decision.from_block)
+        self.state.track(self.config.id, group, row["id"])
+        return decision
+
+    def _resume_point(self, row) -> int | None:
+        """From which block (counting from 0) to ask again; None: the whole funnel."""
+        if row["reason"] not in ("ai_dropped", "sent") or not row["verdict"]:
+            return None
+        steps, blocks = json.loads(row["verdict"]), self.config.blocks
+        if not steps or len(steps) > len(blocks):
+            return None
+        for step, block in zip(steps, blocks):
+            if step["block"] != block.name or step["model"] != block.model:
+                return None  # the chain was changed since: ask everything again
+        if row["reason"] == "sent":
+            return len(blocks) - 1 if len(steps) == len(blocks) else None
+        return len(steps) - 1  # the block that stopped it
+
+    def _save_calls(self, decision: Decision, rerun: str) -> None:
+        prices = getattr(self.ai, "prices", None)
+        for number, call, passed in decision.calls or ():
+            self.state.add_call(int(self.clock()), self.config.id, decision.journal_id, number,
+                                call, call.cost(prices), passed, rerun)
 
     async def recheck(self, group: Group, journal_id: int | None) -> Decision:
         """Repeats only the AI stages: the free filters already passed."""
@@ -81,31 +136,47 @@ class Pipeline:
             if journal_id is None:
                 journal_id = self.state.log(group, decision.reason, decision.detail,
                                             _verdict(decision), self.config.id)
+                self.state.track(self.config.id, group, journal_id)
             else:
                 self.state.relog(journal_id, decision.reason, decision.detail,
                                  _verdict(decision))
         decision.journal_id = journal_id
+        self._save_calls(decision, "")
         return decision
 
-    async def _ask_ai(self, group: Group) -> Decision:
-        """Runs the blocks in order; a block whose conditions fail stops the message."""
+    async def _ask_ai(self, group: Group, start: int = 0, kept: list[dict] = ()) -> Decision:
+        """Runs the blocks in order; a block whose conditions fail stops the message.
+
+        start, kept: the first blocks are not asked; their earlier answers (journal steps)
+        are used as they are.
+        """
         values = message_values(group, self.state.examples(self.config.id))
         answers: list[tuple[Block, Answer]] = []
         steps: list[Step] = []
+        calls: list = []
         for number, block in enumerate(self.config.blocks, 1):
-            try:
-                answer = await self._retry(self.ai.ask, block, render(block.prompt, values))
-            except AIUnavailable as e:
-                return Decision("pending_ai", str(e))
+            if number <= start:
+                old = kept[number - 1]
+                answer = Answer(old["answer"], old.get("fields"), old.get("refused", False))
+            else:
+                try:
+                    answer = await self._retry(self.ai.ask, block,
+                                               render_prompt(block.prompt, values))
+                except AIUnavailable as e:
+                    return Decision("pending_ai", str(e), calls=calls, from_block=start + 1)
             answers.append((block, answer))
             steps.append(Step(block.name, block.model, answer.text, answer.data, answer.refused))
             values |= answer_values(number, block, answer)
             ok, why = passes(block, answer)
+            if number > start and answer.call is not None:
+                calls.append((number, answer.call, ok))
             if not ok:
-                return Decision("ai_dropped", f"блок {number} «{block.name}»: {why}", steps)
+                return Decision("ai_dropped", f"блок {number} «{block.name}»: {why}", steps,
+                                calls=calls, from_block=start + 1)
         answers_only = {k: v for k, v in values.items()
                         if k.startswith(("ответ блока", "блок "))}
-        return Decision("sent", title_of(answers, group.text), steps, values=answers_only)
+        return Decision("sent", title_of(answers, group.text), steps, values=answers_only,
+                        calls=calls, from_block=start + 1)
 
     async def _retry(self, call, *args):
         for delay in self.retry_delays:

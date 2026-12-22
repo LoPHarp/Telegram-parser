@@ -61,6 +61,7 @@ class Block:
     use_fields: bool = False  # off: the model answers with plain text
     fields: list[AnswerField] = field(default_factory=list)
     conditions: list[Condition] = field(default_factory=list)  # all must hold to go on
+    cache: str = "auto"  # "auto", "none", "5m" or "1h": see ai.CACHE_MODES
 
     @classmethod
     def load(cls, raw: dict) -> "Block":
@@ -78,6 +79,7 @@ class Answer:
     text: str = ""  # the plain answer, or the fields as text
     data: dict | None = None  # field name -> value, when the block answers by fields
     refused: bool = False  # a safety check declined: the block lets the message through
+    call: object = None  # ai.Call: tokens of the request, for the statistics
 
 
 # --- marks ---
@@ -139,6 +141,29 @@ def render(prompt: str, values: dict[str, str]) -> str:
         return str(value)
 
     return _MARK.sub(one, prompt)
+
+
+# marks that stay the same from one message to the next: the cache may keep them
+STEADY_MARKS = {"примеры отметок"}
+
+
+class Prompt(str):
+    """A filled-in prompt that knows where its unchanging start ends (`head` characters)."""
+
+    head: int = 0
+
+
+def render_prompt(prompt: str, values: dict[str, str]) -> Prompt:
+    """Like render, and remembers the start up to the first mark of the message itself."""
+    cut = len(prompt)
+    for found in _MARK.finditer(prompt):
+        if found.group(1).strip().lower() not in STEADY_MARKS:
+            cut = found.start()
+            break
+    head = render(prompt[:cut], values)
+    result = Prompt(head + render(prompt[cut:], values))
+    result.head = len(head) if head.strip() else 0
+    return result
 
 
 # --- answers by fields ---

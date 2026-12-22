@@ -6,12 +6,61 @@ import anthropic
 
 from .blocks import DATA_NOTE, Answer, Block, read_answer, schema
 
-# USD per million tokens: input, output, cache read, cache write (for the terminal tools)
-PRICES = {
-    "claude-haiku-5-5": [0.10, 0.50, 0.01, 0.125],
-    "claude-sonnet-5-5": [2.00, 10.00, 0.10, 2.50],
-    "claude-opus-5-5": [4.00, 20.00, 0.20, 5.00],
+# USD per million tokens. The user can change them in the settings (prices change).
+# A cache write costs 1.25 times the input for 5 minutes and 2 times for 1 hour;
+# a cache read on Sonnet 5.5 and Opus 5.5 costs 0.05 of the input, on Haiku 0.1.
+DEFAULT_PRICES = {
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01,
+                         "write_5m": 0.125, "write_1h": 0.20},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10,
+                          "write_5m": 2.50, "write_1h": 4.00},
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20,
+                        "write_5m": 5.00, "write_1h": 8.00},
 }
+PRICE_NAMES = {"input": "вход", "output": "ответ", "cache_read": "чтение кэша",
+               "write_5m": "запись кэша на 5 минут", "write_1h": "запись кэша на 1 час"}
+# the older form: input, output, cache read, cache write (for the terminal tools)
+PRICES = {model: [p["input"], p["output"], p["cache_read"], p["write_5m"]]
+          for model, p in DEFAULT_PRICES.items()}
+CACHE_MODES = {  # what the user picks for a block -> name in the window
+    "auto": "сам решает (Haiku: 5 минут, остальные: без кэша)",
+    "none": "без кэша",
+    "5m": "кэш на 5 минут",
+    "1h": "кэш на 1 час",
+}
+MIN_CACHE_TOKENS = 512  # a shorter start of the request is not cached at all
+
+
+def prices_for(model: str, prices: dict | None = None) -> dict:
+    prices = prices or DEFAULT_PRICES
+    return prices.get(model) or DEFAULT_PRICES.get(model) or DEFAULT_PRICES["claude-sonnet-5-5"]
+
+
+def cache_mode(block: Block) -> str:
+    """"none", "5m" or "1h"."""
+    mode = getattr(block, "cache", "auto")
+    if mode == "auto":
+        return "5m" if "haiku" in block.model else "none"
+    return mode if mode in ("none", "5m", "1h") else "none"
+
+
+@dataclass
+class Call:
+    """One request to a model: what it cost in tokens."""
+
+    model: str
+    input: int = 0
+    output: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    ttl: str = "none"  # the block's cache: "none", "5m" or "1h"
+    prefix_chars: int = 0  # the length of the part that could be cached
+
+    def cost(self, prices: dict | None = None) -> float:
+        p = prices_for(self.model, prices)
+        write = p["write_1h"] if self.ttl == "1h" else p["write_5m"]
+        return (self.input * p["input"] + self.output * p["output"] +
+                self.cache_read * p["cache_read"] + self.cache_write * write) / 1_000_000
 SYSTEM = ("Ты помогаешь разбирать сообщения из Telegram-чатов. Выполни задание из сообщения "
           "пользователя. " + DATA_NOTE)
 TEXT_ANSWER_TOKENS = 1500
@@ -64,6 +113,35 @@ def _check(data: dict, rules: dict) -> dict:
     return data
 
 
+def _marker(mode: str) -> dict:
+    return {"type": "ephemeral", "ttl": "1h"} if mode == "1h" else {"type": "ephemeral"}
+
+
+def _request_parts(block: Block, prompt: str) -> tuple[list[dict], object, int]:
+    """The system part, the user's content, and how many characters may be cached.
+
+    The cache keeps the start of a request: the system note and the prompt up to the
+    first mark that changes with each message. Haiku is asked many times a minute, so
+    by default only it is cached; whether the others pay off, the «Нужен ли кэш» page
+    tells from the real pauses between calls.
+    """
+    mode = cache_mode(block)
+    head = getattr(prompt, "head", 0)  # set by blocks.render_prompt
+    system = [{"type": "text", "text": SYSTEM}]
+    prefix = len(SYSTEM) + head
+    if mode == "none":
+        return system, str(prompt), prefix
+    if head and head < len(prompt):
+        content = [{"type": "text", "text": str(prompt)[:head], "cache_control": _marker(mode)},
+                   {"type": "text", "text": str(prompt)[head:]}]
+        return system, content, prefix
+    if head:  # the whole prompt is the same every time
+        return system, [{"type": "text", "text": str(prompt),
+                         "cache_control": _marker(mode)}], prefix
+    system[0]["cache_control"] = _marker(mode)
+    return system, str(prompt), prefix
+
+
 def _request_options(model: str) -> dict:
     """Thinking and fallbacks differ by model; effort is low everywhere: the tasks are short."""
     if "haiku" in model:
@@ -77,6 +155,7 @@ def _request_options(model: str) -> dict:
 class AI:
     client: anthropic.AsyncAnthropic
     usage: dict[str, Usage] = field(default_factory=dict)  # by model
+    prices: dict | None = None  # from the settings; None: DEFAULT_PRICES
 
     async def ask(self, block: Block, prompt: str) -> Answer:
         """prompt: the block's prompt with the marks already filled in."""
@@ -85,26 +164,31 @@ class AI:
         if block.use_fields and block.fields:
             rules, _ = schema(block)
             output["format"] = {"type": "json_schema", "schema": rules}
+        system, content, prefix = _request_parts(block, prompt)
         response = await self._call(
             model=block.model,
             max_tokens=FIELDS_ANSWER_TOKENS if rules else TEXT_ANSWER_TOKENS,
-            system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": prompt}],
+            system=system,
+            messages=[{"role": "user", "content": content}],
             output_config=output,
             **_request_options(block.model),
         )
+        call = _call_of(block, response.usage, prefix)
         if response.stop_reason == "refusal":
-            return Answer(refused=True)  # rather let the message through than lose an order
+            # rather let the message through than lose an order
+            return Answer(refused=True, call=call)
         text = next((b.text for b in response.content if b.type == "text"), "")
         if rules is None:
             if response.stop_reason == "max_tokens" and not text:
                 raise AIUnavailable("empty answer")
-            return Answer(text=text.strip())
+            return Answer(text=text.strip(), call=call)
         try:
             raw = json.loads(text)
         except json.JSONDecodeError as e:
             raise AIUnavailable(f"not JSON (stop reason {response.stop_reason})") from e
-        return read_answer(block, _check(raw, rules))
+        answer = read_answer(block, _check(raw, rules))
+        answer.call = call
+        return answer
 
     async def _call(self, **request):
         try:
@@ -119,5 +203,15 @@ class AI:
         return response
 
     def cost(self) -> float:
-        return sum(u.cost(PRICES.get(model, PRICES["claude-sonnet-5-5"]))
-                   for model, u in self.usage.items())
+        total = 0.0
+        for model, u in self.usage.items():
+            p = prices_for(model, self.prices)
+            total += u.cost([p["input"], p["output"], p["cache_read"], p["write_5m"]])
+        return total
+
+
+def _call_of(block: Block, usage, prefix_chars: int) -> Call:
+    return Call(model=block.model, input=usage.input_tokens, output=usage.output_tokens,
+                cache_read=getattr(usage, "cache_read_input_tokens", 0) or 0,
+                cache_write=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+                ttl=cache_mode(block), prefix_chars=prefix_chars)

@@ -1,4 +1,6 @@
-"""SQLite state: hashes, blacklist, journal, cards, marks, progress, retries, spending."""
+"""SQLite state: hashes, blacklist, journal, cards, marks, progress, retries, spending,
+every call to a model, and the messages watched for edits and deletions."""
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -30,6 +32,27 @@ CREATE TABLE IF NOT EXISTS usage (
     day TEXT, stage TEXT, calls INTEGER, cost REAL, PRIMARY KEY (day, stage)
 );
 CREATE INDEX IF NOT EXISTS journal_date ON journal (date);
+CREATE TABLE IF NOT EXISTS calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, bot_id TEXT, journal_id INTEGER,
+    block INTEGER, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER,
+    cache_write INTEGER, ttl TEXT, prefix_chars INTEGER, cost REAL, passed INTEGER,
+    rerun TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS calls_ts ON calls (ts);
+CREATE TABLE IF NOT EXISTS tracked (
+    bot_id TEXT, chat_id INTEGER, msg_id INTEGER, journal_id INTEGER,
+    PRIMARY KEY (bot_id, chat_id, msg_id)
+);
+CREATE INDEX IF NOT EXISTS tracked_msg ON tracked (msg_id);
+CREATE TABLE IF NOT EXISTS checks (
+    chat_id INTEGER, msg_id INTEGER, text_hash TEXT, step INTEGER, next_check INTEGER,
+    PRIMARY KEY (chat_id, msg_id)
+);
+CREATE INDEX IF NOT EXISTS checks_due ON checks (next_check);
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, bot_id TEXT, journal_id INTEGER,
+    kind TEXT, before TEXT, after TEXT, from_block INTEGER
+);
 """
 # columns added after the first databases were created
 _NEW_COLUMNS = [
@@ -42,7 +65,20 @@ _NEW_COLUMNS = [
     ("journal", "bot_id", "TEXT NOT NULL DEFAULT ''"),
     ("cards", "bot_id", "TEXT NOT NULL DEFAULT ''"),
     ("retries", "bot_id", "TEXT NOT NULL DEFAULT ''"),
+    ("journal", "text_hash", "TEXT"),
+    ("journal", "deleted", "INTEGER NOT NULL DEFAULT 0"),
+    ("journal", "edits", "INTEGER NOT NULL DEFAULT 0"),
+    ("cards", "journal_id", "INTEGER"),
+    ("cards", "title", "TEXT NOT NULL DEFAULT ''"),
+    ("cards", "tg_chat", "INTEGER"),
+    ("cards", "tg_ids", "TEXT"),
+    ("cards", "deleted", "INTEGER NOT NULL DEFAULT 0"),
 ]
+
+
+def text_hash(text: str) -> str:
+    """The same words with other spaces count as the same text."""
+    return hashlib.sha1(" ".join(text.split()).encode("utf-8")).hexdigest()
 
 
 class State:
@@ -104,12 +140,113 @@ class State:
         m = group.first
         return self.db.execute(
             "INSERT INTO journal (chat_id, chat_title, msg_ids, date, author_id, author_name,"
-            " reason, detail, text, payload, verdict, bot_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " reason, detail, text, payload, verdict, bot_id, text_hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (m.chat_id, m.chat_title, json.dumps(group.msg_ids), m.date, m.author_id,
              m.author_name, reason, detail, group.text,
-             group.pack() if self.keep_payload else None, verdict, bot_id),
+             group.pack() if self.keep_payload else None, verdict, bot_id,
+             text_hash(group.text)),
         ).lastrowid
+
+    def rewrite(self, journal_id: int, group: Group, reason: str, detail: str = "",
+                verdict: str | None = None) -> None:
+        """The message was edited or got a continuation: the entry follows it."""
+        self.db.execute(
+            "UPDATE journal SET msg_ids = ?, text = ?, payload = ?, text_hash = ?, reason = ?,"
+            " detail = ?, verdict = ?, edits = edits + 1 WHERE id = ?",
+            (json.dumps(group.msg_ids), group.text, group.pack(), text_hash(group.text),
+             reason, detail, verdict, journal_id))
+
+    def mark_deleted(self, journal_id: int) -> None:
+        self.db.execute("UPDATE journal SET deleted = 1 WHERE id = ?", (journal_id,))
+        self.db.execute("UPDATE cards SET deleted = 1 WHERE journal_id = ?", (journal_id,))
+
+    def last_entry_of(self, bot_id: str, chat_id: int, author_id: str, since: int):
+        """The author's latest message in this chat, for gluing a continuation to it."""
+        return self.db.execute(
+            "SELECT * FROM journal WHERE bot_id = ? AND chat_id = ? AND author_id = ?"
+            " AND date >= ? AND deleted = 0 AND payload IS NOT NULL ORDER BY id DESC LIMIT 1",
+            (bot_id, chat_id, author_id, since)).fetchone()
+
+    # --- watching messages for edits and deletions ---
+
+    def track(self, bot_id: str, group: Group, journal_id: int) -> None:
+        for m in group.messages:
+            self.db.execute("INSERT OR REPLACE INTO tracked VALUES (?, ?, ?, ?)",
+                            (bot_id, m.chat_id, m.msg_id, journal_id))
+
+    def tracked(self, chat_id: int | None, msg_id: int) -> list:
+        """(bot_id, journal_id) rows. chat_id None: Telegram did not say which ordinary group."""
+        if chat_id is None:
+            return self.db.execute("SELECT * FROM tracked WHERE msg_id = ?",
+                                   (msg_id,)).fetchall()
+        return self.db.execute("SELECT * FROM tracked WHERE chat_id = ? AND msg_id = ?",
+                               (chat_id, msg_id)).fetchall()
+
+    def purge_tracked(self, older_than: int) -> None:
+        self.db.execute("DELETE FROM tracked WHERE journal_id IN"
+                        " (SELECT id FROM journal WHERE date < ?)", (older_than,))
+
+    def watch(self, chat_id: int, msg_id: int, digest: str, when: int) -> None:
+        """The first check of a message; a message already watched keeps its schedule."""
+        self.db.execute("INSERT OR IGNORE INTO checks VALUES (?, ?, ?, 0, ?)",
+                        (chat_id, msg_id, digest, when))
+
+    def set_check_text(self, chat_id: int, msg_id: int, digest: str) -> None:
+        self.db.execute("UPDATE checks SET text_hash = ? WHERE chat_id = ? AND msg_id = ?",
+                        (digest, chat_id, msg_id))
+
+    def schedule_check(self, chat_id: int, msg_id: int, digest: str, step: int,
+                       when: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?)",
+                        (chat_id, msg_id, digest, step, when))
+
+    def due_checks(self, now: int, limit: int = 200) -> list:
+        return self.db.execute("SELECT * FROM checks WHERE next_check <= ? ORDER BY next_check"
+                               " LIMIT ?", (now, limit)).fetchall()
+
+    def drop_check(self, chat_id: int, msg_id: int) -> None:
+        self.db.execute("DELETE FROM checks WHERE chat_id = ? AND msg_id = ?", (chat_id, msg_id))
+
+    def add_change(self, ts: int, bot_id: str, journal_id: int, kind: str, before: str,
+                   after: str, from_block: int | None = None) -> None:
+        """kind: "edit", "glue" (the author wrote more) or "delete"."""
+        self.db.execute("INSERT INTO changes (ts, bot_id, journal_id, kind, before, after,"
+                        " from_block) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (ts, bot_id, journal_id, kind, before, after, from_block))
+
+    def changes(self, since: int = 0, bot_id: str | None = None) -> list:
+        where, params = "ts >= ?", [since]
+        if bot_id is not None:
+            where += " AND bot_id = ?"
+            params.append(bot_id)
+        return self.db.execute(f"SELECT * FROM changes WHERE {where} ORDER BY id",
+                               params).fetchall()
+
+    # --- every call to a model ---
+
+    def add_call(self, ts: int, bot_id: str, journal_id: int | None, block: int, call,
+                 cost: float, passed: bool, rerun: str = "") -> None:
+        """rerun: "" for the first check, "edit" or "glue" for a repeated one."""
+        self.db.execute(
+            "INSERT INTO calls (ts, bot_id, journal_id, block, model, input, output, cache_read,"
+            " cache_write, ttl, prefix_chars, cost, passed, rerun)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, bot_id, journal_id, block, call.model, call.input, call.output,
+             call.cache_read, call.cache_write, call.ttl, call.prefix_chars, cost,
+             int(passed), rerun))
+
+    def calls(self, since: int = 0, until: int | None = None, model: str | None = None,
+              bot_id: str | None = None) -> list:
+        where, params = "ts >= ? AND ts < ?", [since, until or 2**62]
+        if model is not None:
+            where += " AND model = ?"
+            params.append(model)
+        if bot_id is not None:
+            where += " AND bot_id = ?"
+            params.append(bot_id)
+        return self.db.execute(f"SELECT * FROM calls WHERE {where} ORDER BY ts, id",
+                               params).fetchall()
 
     def relog(self, journal_id: int, reason: str, detail: str = "",
               verdict: str | None = None) -> None:
@@ -169,14 +306,33 @@ class State:
         query = "SELECT * FROM journal ORDER BY id DESC LIMIT ?"
         return self.db.execute(query, (limit,)).fetchall()
 
-    def add_card(self, group: Group, parts: str, bot_id: str = "") -> int:
+    def add_card(self, group: Group, parts: str, bot_id: str = "",
+                 journal_id: int | None = None, title: str = "") -> int:
         m = group.first
         return self.db.execute(
-            "INSERT INTO cards (chat_id, msg_ids, author_id, author_name, text, parts, bot_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO cards (chat_id, msg_ids, author_id, author_name, text, parts, bot_id,"
+            " journal_id, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (m.chat_id, json.dumps(group.msg_ids), m.author_id, m.author_name, group.text, parts,
-             bot_id),
+             bot_id, journal_id, title),
         ).lastrowid
+
+    def card_of(self, journal_id: int, bot_id: str):
+        """The latest card made for this journal entry, if any."""
+        return self.db.execute("SELECT * FROM cards WHERE journal_id = ? AND bot_id = ?"
+                               " ORDER BY id DESC LIMIT 1", (journal_id, bot_id)).fetchone()
+
+    def set_card_messages(self, card_id: int, chat: int, ids: list[int]) -> None:
+        """Where the card's text went in Telegram, to edit it later."""
+        self.db.execute("UPDATE cards SET tg_chat = ?, tg_ids = ? WHERE id = ?",
+                        (chat, json.dumps(ids), card_id))
+
+    def update_card(self, card_id: int, group: Group | None, parts: str, title: str) -> None:
+        if group is None:
+            self.db.execute("UPDATE cards SET parts = ? WHERE id = ?", (parts, card_id))
+            return
+        self.db.execute("UPDATE cards SET msg_ids = ?, text = ?, parts = ?, title = ?"
+                        " WHERE id = ?",
+                        (json.dumps(group.msg_ids), group.text, parts, title, card_id))
 
     def card(self, card_id: int):
         return self.db.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
@@ -229,6 +385,13 @@ class State:
                   bot_id: str = "") -> None:
         self.db.execute("INSERT INTO retries (payload, next_try, journal_id, bot_id)"
                         " VALUES (?, ?, ?, ?)", (payload, next_try, journal_id, bot_id))
+
+    def retry_of(self, journal_id: int):
+        return self.db.execute("SELECT * FROM retries WHERE journal_id = ?",
+                               (journal_id,)).fetchone()
+
+    def update_retry(self, retry_id: int, payload: str) -> None:
+        self.db.execute("UPDATE retries SET payload = ? WHERE id = ?", (payload, retry_id))
 
     def due_retry(self, now: int):
         query = "SELECT * FROM retries WHERE next_try <= ? ORDER BY id LIMIT 1"

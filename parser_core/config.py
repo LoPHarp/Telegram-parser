@@ -91,6 +91,9 @@ class Config:
     api_id: int | None = None  # from my.telegram.org
     api_hash: str = ""
     keep_awake: bool = True  # do not let the computer fall asleep
+    watch_changes: bool = True  # follow edits and deletions of the messages
+    # USD per million tokens by model: see ai.DEFAULT_PRICES; empty means those
+    model_prices: dict[str, dict[str, float]] = field(default_factory=dict)
     account_name: str = ""  # the reading account, shown at the top of the window
     bots: list[BotConfig] = field(default_factory=list)
     # set while loading a config of the one-bot version; not saved

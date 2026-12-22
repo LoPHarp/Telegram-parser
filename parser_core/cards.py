@@ -14,6 +14,13 @@ from .models import Group, Message
 LIMIT = 4096  # Telegram counts visible text in UTF-16 units
 MISSED_NOTE = "⏱ пришло, пока комп был выключен"
 RECHECK_NOTE = "🔁 найдено при перепроверке"
+# lines at the top of a card that changed after it was sent
+EDITED_HEAD = "✏️ Автор изменил сообщение, карточка обновлена"
+GLUED_HEAD = "➕ Автор дописал сообщение, карточка обновлена"
+FOUND_AFTER_EDIT = "✏️ Стало заказом после правки автора"
+NOT_ORDER_HEAD = "⚪️ После правки это уже не похоже на заказ"
+DELETED_HEAD = "🔴 Сообщение удалено, нажимать нет смысла"
+MOVED_HEAD = "🔁 Карточка обновлена, новая ниже"
 
 
 def utf16_len(text: str) -> int:
@@ -157,11 +164,13 @@ def _html(kind: str, text: str, url: str) -> str:
 
 def build_card(group: Group, title: str, missed: bool | str = False,
                template: str | None = None,
-               extra: dict[str, str] | None = None) -> list[str]:
-    """HTML messages of at most LIMIT visible characters each."""
+               extra: dict[str, str] | None = None, head: str = "") -> list[str]:
+    """HTML messages of at most LIMIT visible characters each. head: a bold line on top."""
     pieces = segments(template or DEFAULT_TEMPLATE, card_values(group, title, missed, extra))
     if not any(text.strip() for _, text, _ in pieces):
         pieces = [("plain", group.text or title, "")]  # the template showed nothing
+    if head:
+        pieces = [("bold", head, ""), ("plain", "\n\n", "")] + pieces
     parts: list[list[tuple[str, str, str]]] = [[]]
     used = 0
     for kind, text, url in pieces:
@@ -183,6 +192,13 @@ def build_card(group: Group, title: str, missed: bool | str = False,
             parts.append([(kind, chunk, url)])
         used = utf16_len(chunks[-1])
     return [html for part in parts if (html := "".join(_html(*p) for p in part).strip())]
+
+
+def with_head(parts: list[str], head: str) -> list[str]:
+    """Puts a bold line on top of a card that is already built."""
+    if not parts:
+        return parts
+    return [f"<b>{escape(head)}</b>\n\n{parts[0]}", *parts[1:]]
 
 
 def keyboard(card_id: int) -> dict:

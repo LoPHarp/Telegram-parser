@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
 
 from app import theme
 from app.core import Core
@@ -581,3 +581,49 @@ def test_mouse_wheel_does_not_change_a_dropdown_while_scrolling(make):
                         Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
     QApplication.sendEvent(op, event)
     assert op.currentData() == before == "yes"
+
+
+def test_statistics_show_models_and_calls_by_time(make):
+    window, engine = make()
+    window.stats_button.click()
+    wait(400)
+    page = window.stats
+    assert window.stack.currentWidget() is page
+    texts = [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
+    assert "Haiku" in texts and "Sonnet" in texts
+    assert any(t.startswith("Потрачено: $") for t in texts)
+    assert any("Расход на эту модель вырос" in t for t in texts)
+    assert sum(page.chart.bars.values) > 0 and len(page.chart.bars.values) == 24
+    page.chart._pick(12)
+    wait(300)
+    assert len(page.chart.bars.values) == 60 and page.chart.back.isVisible()
+    page.chart.back.click()
+    wait(300)
+    assert len(page.chart.bars.values) == 24
+    page.period_buttons["all"].click()
+    wait(300)
+    assert page.period == "all"
+
+
+def test_cache_page_gives_advice_and_prices_are_edited(make):
+    window, engine = make()
+    window.stats_button.click()
+    wait(300)
+    window.stats.open_cache.emit()
+    wait(400)
+    page = window.cache
+    texts = [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
+    assert sum(t.startswith("Совет:") for t in texts) == 2
+    page.open_prices.emit()
+    wait(400)
+    settings = window.settings
+    assert window.stack.currentWidget() is settings
+    edits = [w for w in settings.sections["ai"].findChildren(QLineEdit) if w.isVisible()]
+    assert edits and edits[0].text() == "0.1"  # Haiku's input price
+    edits[0].setText("0,2")
+    save = [b for b in settings.sections["ai"].findChildren(QPushButton)
+            if b.text() == "Сохранить"][0]
+    save.click()
+    wait(300)
+    assert engine.config.model_prices["claude-haiku-5-5"]["input"] == 0.2
+    assert "сохранены" in settings.price_note.text()

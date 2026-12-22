@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parser_core.ai import CACHE_MODES
 from parser_core.blocks import (
     KINDS,
     MODELS,
@@ -225,6 +226,14 @@ class BlockEditor(QWidget):
         box.addWidget(self.name)
         box.addWidget(label("Нейросеть", "strong"))
         box.addLayout(row(self.model, None))
+        self.cache = combo(18)
+        for key, text in CACHE_MODES.items():
+            self.cache.addItem(text, key)
+        box.addWidget(label("Кэш", "strong"))
+        box.addLayout(row(self.cache, None))
+        box.addWidget(label("Нужен ли он, подскажет страница «Нужен ли кэш» в общих "
+                            "настройках: она считает по настоящим паузам между вызовами.",
+                            "faint", wrap=True))
         box.addWidget(label("Задание для нейросети", "strong"))
         self.prompt = QPlainTextEdit()
         self.prompt.setMinimumHeight(220)
@@ -299,6 +308,7 @@ class BlockEditor(QWidget):
         self.step.setText(f"БЛОК {index + 1} ИЗ {len(self.blocks)}")
         self.name.setText(block["name"])
         self.model.setCurrentIndex(max(0, self.model.findData(block["model"])))
+        self.cache.setCurrentIndex(max(0, self.cache.findData(block.get("cache", "auto"))))
         self.prompt.setPlainText(block["prompt"])
         self.use_fields.toggle.set_quietly(block["use_fields"])
         clear(self.field_list)
@@ -316,6 +326,7 @@ class BlockEditor(QWidget):
 
     def current(self) -> dict:
         return {"name": " ".join(self.name.text().split()), "model": self.model.currentData(),
+                "cache": self.cache.currentData(),
                 "prompt": self.prompt.toPlainText(),
                 "use_fields": self.use_fields.toggle.isChecked(),
                 "fields": [f.value() for f in self.fields],

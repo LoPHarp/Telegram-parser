@@ -12,8 +12,10 @@ from PySide6.QtWidgets import (
 
 from . import icons, system, theme
 from .pages.bot import BotPage, NewBotPage
+from .pages.cache import CachePage
 from .pages.home import HomePage
 from .pages.settings import SettingsPage
+from .pages.stats import StatsPage
 from .widgets import Dot, button, label
 from .wizard import Wizard
 
@@ -51,8 +53,10 @@ class Window(QWidget):
         self.new_bot = NewBotPage(core)
         self.bot = BotPage(core)
         self.settings = SettingsPage(core, autostart)
+        self.stats = StatsPage(core)
+        self.cache = CachePage(core)
         self.stack = QStackedWidget()
-        for page in (self.home, self.new_bot, self.bot, self.settings):
+        for page in (self.home, self.new_bot, self.bot, self.settings, self.stats, self.cache):
             self.stack.addWidget(page)
         self.main = QWidget()
         column = QVBoxLayout(self.main)
@@ -79,6 +83,10 @@ class Window(QWidget):
         self.new_bot.created.connect(self._bot_created)
         self.bot.back.connect(self.open_home)
         self.settings.back.connect(self.open_home)
+        self.stats.back.connect(self.open_home)
+        self.stats.open_cache.connect(lambda: self._go(self.cache))
+        self.cache.back.connect(lambda: self._go(self.stats))
+        self.cache.open_prices.connect(lambda: self.open_settings("ai"))
         self.wizard.finished.connect(self._wizard_finished)
         self.settings.keep_awake.connect(self._set_awake)
         core.event.connect(self._event)
@@ -99,10 +107,14 @@ class Window(QWidget):
         self.dot = Dot(26)
         self.state = button("", "link", self._state_clicked)
         self.state.setToolTip("Состояние подключения")
+        self.stats_button = button("Статистика", "link", lambda: self._go(self.stats))
+        self.stats_button.setToolTip("Расходы, модели, вызовы по времени и кэш")
         self.gear = button("", "icon", self.open_settings, "settings")
         self.gear.setIconSize(QSize(24, 24))
         self.gear.setToolTip("Общие настройки")
         self.gear.setAccessibleName("Общие настройки")
+        line.addWidget(self.stats_button)
+        line.addSpacing(10)
         line.addWidget(self.dot)
         line.addWidget(self.state)
         line.addWidget(self.gear)

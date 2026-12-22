@@ -1,12 +1,20 @@
 """General settings, the same for all bots: behind the gear at the top."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import icons, theme
 from ..setup_steps import KeyStep, LoginStep
 from ..widgets import Clickable, Page, ToggleRow, button, clear, label, plural, row, scrolled
 
-SECTIONS = ("account", "key", "black", "computer")
+SECTIONS = ("account", "key", "ai", "black", "computer")
 
 
 class SettingsPage(Page):
@@ -41,6 +49,7 @@ class SettingsPage(Page):
         box.addWidget(label("Они одинаковые для всех схем.", "muted"))
         box.addSpacing(8)
         for name, title in (("account", "Аккаунт Telegram"), ("key", "Ключ Anthropic"),
+                            ("ai", "Цены нейросетей и правки"),
                             ("black", "Чёрный список"), ("computer", "Компьютер")):
             line = Clickable()
             inside = QHBoxLayout(line)
@@ -79,6 +88,9 @@ class SettingsPage(Page):
         self._leave_step()
         self.stack.setCurrentWidget(self.sections[name])
         self.refresh()
+        if name == "ai":
+            self.price_note.clear()
+            self.core.ask(self, "prices", done=self._show_prices)
 
     def close_section(self) -> None:
         self._leave_step()
@@ -114,11 +126,13 @@ class SettingsPage(Page):
         for name, text in (
                 ("account", data["account"] or "Не подключён"),
                 ("key", "Сохранён" if data["has_key"] else "Нет ключа"),
+                ("ai", "Слежу за правками" if data["watch_changes"] else "Правки не слежу"),
                 ("black", f"{number} {plural(number, 'человек', 'человека', 'человек')}"
                  if number else "Пусто")):
             self.values[name].setText(text)
         self.account_name.setText(data["account"] or "Аккаунт подключён")
         self.awake.toggle.set_quietly(data["keep_awake"])
+        self.watch.toggle.set_quietly(data["watch_changes"])
         self.auto.toggle.set_quietly(self.autostart.enabled())
         self.auto.toggle.setEnabled(self.autostart.supported)
         self._show_black(data["blacklist"])
@@ -155,6 +169,61 @@ class SettingsPage(Page):
         box.addWidget(step)
         box.addStretch()
         return area
+
+    def _ai(self) -> QWidget:
+        area, box = self._section(
+            "Цены нейросетей и правки",
+            "По этим ценам программа считает расходы в статистике и советует, нужен ли кэш. "
+            "Цены в долларах за миллион токенов; если Anthropic их поменяет, исправьте здесь.")
+        self.watch = ToggleRow(
+            "Следить за правками и удалениями",
+            "Если автор исправит сообщение, его проверят ещё раз и обновят карточку. "
+            "Если удалит, карточка получит красную пометку. Переключатель срабатывает при "
+            "следующем подключении к Telegram.")
+        self.watch.changed.connect(lambda on: self._save(watch_changes=on))
+        box.addWidget(self.watch)
+        box.addWidget(label("Цены", "section"))
+        self.price_grid = QGridLayout()
+        self.price_grid.setHorizontalSpacing(14)
+        self.price_grid.setVerticalSpacing(8)
+        box.addLayout(self.price_grid)
+        self.price_note = label("", "good", wrap=True)
+        box.addWidget(self.price_note)
+        box.addStretch()
+        return area
+
+    def _show_prices(self, data: dict) -> None:
+        clear(self.price_grid)
+        names = data["names"]
+        for column, title in enumerate(["", *names.values()]):
+            self.price_grid.addWidget(label(title, "faint", wrap=True), 0, column)
+        for line, (model, prices) in enumerate(data["models"].items(), 1):
+            self.price_grid.addWidget(label(prices["name"], "strong"), line, 0)
+            edits = {}
+            for column, key in enumerate(names, 1):
+                edit = QLineEdit(f"{prices[key]:g}")
+                edit.setMaximumWidth(110)
+                edits[key] = edit
+                self.price_grid.addWidget(edit, line, column)
+            self.price_grid.addWidget(button(
+                "Сохранить", "small", lambda m=model, e=edits, n=prices["name"]:
+                self._save_prices(m, n, {k: w.text() for k, w in e.items()})),
+                line, len(names) + 1)
+
+    def _save_prices(self, model: str, name: str, values: dict) -> None:
+        def saved(_) -> None:
+            restyle_note("good", f"Цены {name} сохранены.")
+
+        def failed(text: str) -> None:
+            restyle_note("error", text)
+
+        def restyle_note(kind: str, text: str) -> None:
+            self.price_note.setProperty("kind", kind)
+            self.price_note.style().unpolish(self.price_note)
+            self.price_note.style().polish(self.price_note)
+            self.price_note.setText(text)
+
+        self.core.ask(self, "set_prices", model, values, done=saved, failed=failed)
 
     def _black(self) -> QWidget:
         area, box = self._section(

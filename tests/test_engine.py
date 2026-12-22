@@ -534,3 +534,37 @@ def test_own_cards_are_never_read_back(world):
         assert reasons == ["Заказ, прислан вам", "Служебное сообщение или бот"]
 
     world.run(scenario)
+
+
+def test_prices_cache_and_statistics_are_kept_and_counted(world):
+    from parser_core.ai import Call
+    import time as clock
+
+    async def scenario(engine):
+        await world.status("working")
+        now = int(clock.time())
+        for minute in range(30):
+            call = Call("claude-sonnet-5-5", 1000, 100, 0, 0, "none", 5000)
+            engine.state.add_call(now - 3600 + minute * 60, world.bot_id, None, 2, call,
+                                  call.cost(), True)
+        data = await engine.stats("all")
+        [sonnet] = data["models"]
+        assert sonnet["messages"] == 30 and sonnet["gaps"]["short"] == 29
+        assert data["cost"] == pytest.approx(30 * (1000 * 2 + 100 * 10) / 1e6)
+        [advice] = await engine.cache_advice()
+        assert advice["best"] == "5m" and advice["current"] == "none"
+        assert await engine.set_cache("claude-sonnet-5-5", advice["best"]) == 1
+        saved = json.loads(world.config_path.read_text(encoding="utf-8"))
+        assert [b["cache"] for b in saved["bots"][0]["blocks"]] == ["auto", "5m"]
+        await engine.set_prices("claude-sonnet-5-5", {"input": "3,5"})
+        prices = await engine.prices()
+        assert prices["models"]["claude-sonnet-5-5"]["input"] == 3.5
+        assert prices["models"]["claude-sonnet-5-5"]["output"] == 10
+        assert engine.live.bots[world.bot_id].pipeline.ai.prices["claude-sonnet-5-5"] == {
+            "input": 3.5}
+        with pytest.raises(UserError):
+            await engine.set_prices("claude-sonnet-5-5", {"input": "дорого"})
+        minutes = await engine.calls_chart("claude-sonnet-5-5", now - 3600, "hour")
+        assert minutes[:30] == [1] * 30 and sum(minutes) == 30
+
+    world.run(scenario)

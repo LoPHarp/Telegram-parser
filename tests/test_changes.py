@@ -1,0 +1,259 @@
+"""Edits, deletions and continuations of messages: the card follows the message."""
+import asyncio
+import json
+
+from parser_core.blocks import Answer
+from parser_core.cards import DELETED_HEAD, EDITED_HEAD, FOUND_AFTER_EDIT, NOT_ORDER_HEAD
+from parser_core.config import BotConfig, Config
+from parser_core.delivery import Outbox
+from parser_core.live import CHECK_STEPS, BotRun, Live
+from parser_core.pipeline import Pipeline
+from parser_core.state import State
+from test_bot import CHAT, FakeTelegram
+from test_live import CHAT_ID, NOW, Clock, FakeSource, order
+
+
+class PickyAI:
+    """The first block passes a message about tiles or a plumber; the last one only tiles."""
+
+    def __init__(self):
+        self.asked = []  # block numbers in the order asked
+
+    async def ask(self, block, prompt):
+        number = 1 if block.model.endswith("haiku-5-5") else 2
+        self.asked.append(number)
+        words = ("плитк", "сантехник") if number == 1 else ("плитк",)
+        yes = any(word in prompt.lower() for word in words)
+        data = {}
+        for f in block.fields:
+            data[f.name] = {"bool": yes, "number": 0.9, "choice": f.options[0] if f.options
+                            else "", "text": "Плитка" if f.name == "заголовок" else ""}[f.kind]
+        return Answer(text="ок", data=data)
+
+
+class TextsSource(FakeSource):
+    """Also answers the checks: msg_id -> current text, None for a deleted one."""
+
+    def __init__(self):
+        super().__init__()
+        self.now_texts, self.asked = {}, []
+
+    async def texts(self, chat_id, msg_ids):
+        self.asked.append(list(msg_ids))
+        return {i: self.now_texts.get(i, "") for i in msg_ids}
+
+
+def make():
+    state, clock, source, fake, ai = State(), Clock(), TextsSource(), FakeTelegram(), PickyAI()
+    bot = BotConfig(id="b1", name="Бот", chats=[CHAT_ID], bot_chat_id=CHAT)
+    outbox = Outbox(fake.bot, state, CHAT, bot_id="b1", config=bot)
+    one = BotRun(bot, Pipeline(bot, state, ai, retry_delays=(), clock=clock), outbox)
+    live = Live(Config(bots=[bot]), state, source, [one], say=lambda text: None,
+                chat_pause=0, clock=clock)
+    asyncio.run(live.start())
+    return live, source, fake, ai, clock
+
+
+def step(live, clock, seconds=1):
+    clock.now += seconds
+    asyncio.run(live.step())
+
+
+def edit(source, message, text):
+    source.edit(order(message.msg_id, text, date=message.date, author=message.author_id))
+
+
+def test_order_card_is_edited_when_the_author_edits_the_message():
+    live, source, fake, ai, clock = make()
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    [card] = fake.sent()
+    edit(source, first, "Нужна плитка в ванной и на кухне")
+    step(live, clock)
+    assert ai.asked == [1, 2, 2]  # only the last block is asked again
+    [changed] = [p for m, p in fake.calls if m == "editMessageText"]
+    assert [changed["message_id"]] == json.loads(live.state.card(1)["tg_ids"])
+    assert EDITED_HEAD in changed["text"] and "на кухне" in changed["text"]
+    assert changed["reply_markup"] == card["reply_markup"]  # the buttons stay
+    row = live.state.recent(1)[0]
+    assert row["edits"] == 1 and "на кухне" in row["text"]
+    edit(source, first, "Нужна   плитка в ванной и на кухне")  # only spaces changed
+    step(live, clock)
+    assert ai.asked == [1, 2, 2]
+
+
+def test_dropped_message_becomes_an_order_after_an_edit():
+    live, source, fake, ai, clock = make()
+    first = order(101, "Ищу сантехника, течёт кран")  # the first block passes, the last stops
+    source.push(first)
+    step(live, clock)
+    assert fake.sent() == [] and ai.asked == [1, 2]
+    edit(source, first, "Ищу сантехника, течёт кран, и ещё положить плитку")
+    step(live, clock)
+    assert ai.asked == [1, 2, 2]  # the first block's answer is kept
+    [card] = fake.sent()
+    assert FOUND_AFTER_EDIT in card["text"]
+    [change] = live.state.changes()
+    assert (change["kind"], change["before"], change["after"], change["from_block"]) == (
+        "edit", "ai_dropped", "sent", 2)
+
+
+def test_first_block_is_asked_again_when_it_stopped_the_message():
+    live, source, fake, ai, clock = make()
+    first = order(101, "Нужен мастер на кухню")
+    source.push(first)
+    step(live, clock)
+    assert ai.asked == [1]
+    edit(source, first, "Нужен мастер: плитка на кухне")
+    step(live, clock)
+    assert ai.asked == [1, 1, 2] and len(fake.sent()) == 1
+
+
+def test_order_that_is_no_longer_one_is_marked():
+    live, source, fake, ai, clock = make()
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    edit(source, first, "Нужен сантехник в ванной")
+    step(live, clock)
+    [changed] = [p for m, p in fake.calls if m == "editMessageText"]
+    assert NOT_ORDER_HEAD in changed["text"]
+
+
+def test_deleted_message_marks_its_card_red():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    source.delete(10, [101])
+    step(live, clock)
+    [changed] = [p for m, p in fake.calls if m == "editMessageText"]
+    assert changed["text"].startswith(f"<b>{DELETED_HEAD}</b>") and "плитка" in changed["text"]
+    row = live.state.recent(1)[0]
+    assert row["deleted"] == 1 and live.state.card(1)["deleted"] == 1
+    assert [c["kind"] for c in live.state.changes()] == ["delete"]
+    edit(source, order(101), "Нужна плитка и обои")  # nothing more happens to a deleted one
+    step(live, clock)
+    assert len([m for m, _ in fake.calls if m == "editMessageText"]) == 1
+
+
+def test_deletion_in_an_ordinary_group_comes_without_the_chat():
+    live, source, fake, ai, clock = make()
+    source.chat.type = "private_group"
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    source.delete(None, [101])
+    step(live, clock)
+    assert live.state.recent(1)[0]["deleted"] == 1
+
+
+def test_continuation_updates_the_card_instead_of_sending_another():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    source.push(order(102, "Район Лимассол", date=NOW + 40))
+    step(live, clock)
+    assert len(fake.sent()) == 1 and ai.asked == [1, 2, 2]
+    [changed] = [p for m, p in fake.calls if m == "editMessageText"]
+    assert "Район Лимассол" in changed["text"]
+    source.push(order(103, "Нужна плитка в ванной", author="other", date=NOW + 50))
+    step(live, clock)
+    assert len(fake.sent()) == 2  # another author is another message
+
+
+def test_continuation_after_the_window_is_a_new_message():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    late = NOW + live.config.splice_max_seconds + 1
+    source.push(order(102, "Нужна плитка на кухне", date=late))
+    step(live, clock)
+    assert len(fake.sent()) == 2 and live.state.changes() == []
+
+
+def test_missed_edits_and_deletions_are_found_by_the_checks():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Ищу сантехника, течёт кран"))
+    source.push(order(102, "Нужна плитка в ванной", author="other"))
+    step(live, clock)
+    source.now_texts = {101: "Ищу сантехника и плиточника, плитка отвалилась",
+                        102: None}
+    step(live, clock, CHECK_STEPS[0])
+    assert source.asked == [[101, 102]]  # one request for the chat
+    step(live, clock)
+    texts = [p["text"] for p in fake.sent()]
+    assert any(FOUND_AFTER_EDIT in t for t in texts)
+    assert live.state.entry(2)["deleted"] == 1
+    # the deleted one is not looked at again, the other one goes on to the next step
+    step(live, clock, CHECK_STEPS[1] - CHECK_STEPS[0])
+    assert source.asked[-1] == [101]
+
+
+def test_checks_stop_after_the_last_step():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Ищу сантехника, течёт кран"))
+    step(live, clock)
+    source.now_texts = {101: "Ищу сантехника, течёт кран"}
+    for _ in CHECK_STEPS:
+        step(live, clock, 3600)
+    count = len(source.asked)
+    assert count == len(CHECK_STEPS)
+    step(live, clock, 3600)
+    assert len(source.asked) == count
+
+
+def test_unimportant_messages_are_not_checked():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Вошёл в группу", is_service=True))
+    source.push(order(102, "Продам диван", author="seller"))  # the first block stops it
+    step(live, clock)
+    step(live, clock, CHECK_STEPS[0])
+    assert source.asked == [[102]]
+
+
+def test_card_of_a_continued_message_waits_for_a_lost_connection():
+    live, source, fake, ai, clock = make()
+    fake.fail["sendMessage"] = 502
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    assert fake.sent() and live.state.unsent_cards("b1") == [1]
+    source.push(order(102, "и на кухне", date=NOW + 10))
+    step(live, clock)
+    parts = json.loads(live.state.card(1)["parts"])
+    assert "и на кухне" in parts[0]  # it goes out in the new form later
+
+
+def test_message_waiting_for_the_ai_waits_with_its_new_text():
+    from parser_core.ai import AIUnavailable
+
+    live, source, fake, ai, clock = make()
+    real = ai.ask
+    down = {"on": True}
+
+    async def ask(block, prompt):
+        if down["on"]:
+            raise AIUnavailable("down")
+        return await real(block, prompt)
+
+    ai.ask = ask
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    edit(source, first, "Нужна плитка в ванной, срочно")
+    step(live, clock)
+    down["on"] = False
+    step(live, clock, 61)
+    [card] = fake.sent()
+    assert "срочно" in card["text"]
+    assert len(live.state.recent(5)) == 1
+
+
+def test_long_card_that_grows_is_sent_again():
+    live, source, fake, ai, clock = make()
+    source.push(order(101, "Нужна плитка в ванной"))
+    step(live, clock)
+    source.push(order(102, "подробности " * 400, date=NOW + 10))  # now two messages long
+    step(live, clock)
+    edits = [p for m, p in fake.calls if m == "editMessageText"]
+    assert len(edits) == 1 and edits[0]["text"].startswith("<b>🔁")
+    assert len(fake.sent()) == 3  # the old one, and the new card in two parts

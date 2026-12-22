@@ -1,21 +1,30 @@
 """Listens to the chats of all bots, catches up after a break, and feeds each bot's funnel."""
 import asyncio
 import collections
+import dataclasses
 import json
 import time
 from dataclasses import dataclass
 
 from .ai import AIConfigError
 from .bot import BotError
+from .cards import DELETED_HEAD, EDITED_HEAD, FOUND_AFTER_EDIT, GLUED_HEAD, NOT_ORDER_HEAD
 from .config import BotConfig, Config
 from .delivery import Outbox
 from .models import Group, Message
 from .pipeline import REASONS, Decision, Pipeline
 from .splicer import Splicer
-from .state import State
+from .state import State, text_hash
 
 SLEEP_GAP = 120  # a one-second pause that took this long means the computer slept
 LOGIN_LOST = "Вход слетел. Выполните: python -m parser_core login"
+# Telegram tells about edits and deletions as they happen. In case it did not (the program
+# was off, an ordinary group, a lost update), each message that matters is also looked at
+# again this many seconds after it came.
+CHECK_STEPS = (30, 60, 120, 180, 240, 300, 600, 1200, 3600)
+CHECK_PAUSE = 15  # seconds between rounds of checks: the messages of a chat go in one request
+# what an edit can change: orders, messages a block stopped, and those that were too short
+WATCHED = {"sent", "ai_dropped", "pending_ai", "too_short", "no_text", "no_keywords"}
 
 
 class LoginLost(ValueError):
@@ -48,6 +57,7 @@ class Live:
                  on_event=lambda kind, data=None: None):
         self.config = config
         self.state = state
+        state.keep_payload = True  # gluing and edits rebuild the message from the journal
         self.source = source
         self.bots = {run.config.id: run for run in bots}
         self.say = say
@@ -55,8 +65,10 @@ class Live:
         self.clock = clock
         self.on_event = on_event  # "online", "offline", "message", "decision", "problem", "ok"
         self.stopping = False
-        self.splicer = Splicer(config.splice_quiet_seconds, config.splice_max_seconds)
-        self.queue: collections.deque[Group] = collections.deque()
+        # ("new", Group), ("edit", (chat id, message id, text, Message or None)),
+        # ("delete", (chat id or None, message ids))
+        self.queue: collections.deque[tuple] = collections.deque()
+        self._next_checks = 0
         self.chats: list = []
         self.known: list = []  # every chat of the account
         self._inflight: set[tuple] = set()  # received, not yet decided
@@ -77,8 +89,15 @@ class Live:
             self.say(f"Часть чатов не найдена: {len(wanted) - len(self.chats)} "
                      "(аккаунт из них вышел?)")
         self._buffer = []  # keep live messages until older ones are in
-        self.source.listen(self.chats, self.on_live)
+        self._listen()
         await self.catch_up()
+
+    def _listen(self) -> None:
+        if self.config.watch_changes:
+            self.source.listen(self.chats, self.on_live, on_edit=self.on_edit,
+                               on_delete=self.on_delete)
+        else:
+            self.source.listen(self.chats, self.on_live)
 
     async def all_chats(self) -> list:
         self.known = await self.source.chats()
@@ -92,7 +111,7 @@ class Live:
         if wanted - {c.id for c in self.known}:  # joined after the start
             await self.all_chats()
         self.chats = [c for c in self.known if c.id in wanted]
-        self.source.listen(self.chats, self.on_live)
+        self._listen()
         for chat in self.chats:
             if chat.id not in before:
                 await self._catch_up_chat(chat)
@@ -106,14 +125,29 @@ class Live:
         else:
             self.receive(message)
 
-    def receive(self, message: Message, missed: bool = False) -> None:
+    def on_edit(self, message: Message) -> None:
+        self.queue.append(("edit", (message.chat_id, message.msg_id, message.text, message)))
+
+    def on_delete(self, chat_id: int | None, msg_ids: list[int]) -> None:
+        self.queue.append(("delete", (chat_id, list(msg_ids))))
+
+    def _take(self, message: Message, missed: bool) -> bool:
         key = (message.chat_id, message.msg_id)
         if key in self._inflight or self.state.is_seen(*key):
-            return
+            return False
         self._inflight.add(key)
         if missed:
             self._missed.add(key)
-        self.queue.extend(self.splicer.add(message))
+        return True
+
+    def receive(self, message: Message, missed: bool = False) -> None:
+        """A live message goes to the AI at once: no waiting for the author to finish.
+
+        If the author writes more, the new message is glued to the old one and only
+        what may change is asked again (see _glue).
+        """
+        if self._take(message, missed):
+            self.queue.append(("new", Group([message])))
 
     async def catch_up(self) -> None:
         if self._buffer is None:
@@ -142,18 +176,31 @@ class Live:
             return
         since = self.clock() - max(hours) * 3600
         missed = await self.source.messages_after(chat, last, since)
+        # what came while the computer was off is all here: glue it before asking the AI
+        window = self.config.splice_max_seconds
+        splicer, groups = Splicer(window, window), []
         for message in missed:
-            self.receive(message, missed=True)
+            if self._take(message, True):
+                groups += splicer.add(message)
+        groups += splicer.flush_all()
+        self.queue.extend(("new", g) for g in sorted(groups, key=lambda g: g.first.msg_id))
         if missed:
             self.say(f"«{chat.title}»: пропущенных сообщений {len(missed)}")
 
     async def step(self) -> None:
-        """One turn of the main loop: finish what is ready, retry one waiting message."""
-        self.queue.extend(self.splicer.flush_due(int(self.clock() - self._skew)))
+        """One turn of the main loop: new messages, edits and deletions, one retry, checks."""
         while self.queue and not self.stopping:
-            await self._handle(self.queue.popleft())
+            kind, data = self.queue.popleft()
+            if kind == "new":
+                await self._handle(data)
+            elif kind == "edit":
+                await self._edited(*data)
+            else:
+                await self._deleted(*data)
         if not self.stopping:
             await self._retry_one()
+        if not self.stopping and self.config.watch_changes:
+            await self._check_some()
 
     async def run(self) -> None:
         await self.start()
@@ -167,6 +214,7 @@ class Live:
                 keep = max((r.config.duplicate_hours for r in self.bots.values()), default=24)
                 self.state.purge_hashes(int(hour) - keep * 3600)
                 self.state.purge_seen()
+                self.state.purge_tracked(int(hour) - 2 * 86400)
                 self.state.commit()
                 if online and not await self.source.logged_in():
                     raise LoginLost(LOGIN_LOST)
@@ -193,6 +241,11 @@ class Live:
                     missed and not self._wants_missed(
                     run, group)):
                 continue
+            if row := self._glue_target(run, group):
+                old = Group.unpack(row["payload"])
+                more = [m for m in group.messages if m.msg_id not in old.msg_ids]
+                await self._redo(run, row, Group(old.messages + more), "glue", missed)
+                continue
             try:
                 decision = await run.pipeline.process(group)
             except AIConfigError as e:
@@ -205,11 +258,172 @@ class Live:
                 self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
                                      decision.journal_id, run.config.id)
             self._report(run, group, decision)
+            self._watch(group, decision.reason)
             if decision.reason == "sent":
                 files = await self._attachments(run, group, downloads)
                 await self._deliver(run, group, decision, missed, files)
             self.state.commit()
         self._finish(keys)
+
+    # --- continuations, edits and deletions ---
+
+    def _glue_target(self, run: BotRun, group: Group):
+        """The author's previous message this one continues, as the old 25-second wait did."""
+        m = group.first
+        if m.author_id is None or m.is_service or m.author_is_bot or m.outgoing:
+            return None
+        window = self.config.splice_max_seconds
+        row = self.state.last_entry_of(run.config.id, m.chat_id, m.author_id, m.date - window)
+        if row is None or row["corrected"] or row["reason"] == "service":
+            return None
+        old = Group.unpack(row["payload"])
+        if old.first.topic_id != m.topic_id or max(old.msg_ids) >= m.msg_id:
+            return None
+        return row
+
+    async def _redo(self, run: BotRun, row, group: Group, kind: str,
+                    missed: bool = False) -> None:
+        """Decides again on a message that changed; the card follows the new decision."""
+        now = int(self.clock())
+        if row["reason"] == "pending_ai":  # it waits for the AI anyway: wait with the new text
+            if retry := self.state.retry_of(row["id"]):
+                self.state.update_retry(retry["id"], _pack(group, missed))
+            self.state.rewrite(row["id"], group, "pending_ai", row["detail"], row["verdict"])
+            self.state.track(run.config.id, group, row["id"])
+            self._watch(group, "pending_ai")
+            self.state.commit()
+            return
+        card = self.state.card_of(row["id"], run.config.id)
+        try:
+            decision = await run.pipeline.redo(group, row, kind)
+        except AIConfigError as e:
+            decision = Decision("pending_ai", str(e))
+            decision.journal_id = row["id"]
+            self.on_event("problem", ("ai", e))
+        if decision.reason == "pending_ai":
+            self.state.rewrite(row["id"], group, "pending_ai", decision.detail, row["verdict"])
+            if not self.state.retry_of(row["id"]):
+                self.state.add_retry(_pack(group, missed), now + 60, row["id"], run.config.id)
+            self._report(run, group, decision)
+            self.state.commit()
+            return
+        self._report(run, group, decision)
+        self._watch(group, decision.reason)
+        head = GLUED_HEAD if kind == "glue" else EDITED_HEAD
+        try:
+            if decision.reason == "sent" and card:
+                await run.outbox.refresh(card["id"], group, decision.detail, decision.values,
+                                         head)
+            elif decision.reason == "sent":
+                files = await self._attachments(run, group, {})
+                await run.outbox.deliver(group, decision.detail, files, missed,
+                                         extra=decision.values, journal_id=row["id"],
+                                         head=FOUND_AFTER_EDIT)
+            elif card and not card["deleted"] and row["reason"] == "sent":
+                await run.outbox.refresh(card["id"], group, card["title"], None, NOT_ORDER_HEAD)
+        except BotError as e:
+            self.on_event("problem", ("bot", (run.config.id, e)))
+            self.say(f"Бот не смог обновить карточку: {e}")
+        self.state.commit()
+
+    def _rows_of(self, chat_id: int | None, msg_id: int) -> list:
+        rows = self.state.tracked(chat_id, msg_id)
+        if chat_id is None:  # only ordinary groups come without a chat
+            plain = {_bare(c.id) for c in self.chats if str(getattr(c, "type", "")).endswith(
+                "_group")}
+            rows = [r for r in rows if r["chat_id"] in plain]
+        return rows
+
+    async def _edited(self, chat_id: int, msg_id: int, text: str,
+                      message: Message | None = None) -> None:
+        self.state.set_check_text(chat_id, msg_id, text_hash(text))
+        for tracked in self._rows_of(chat_id, msg_id):
+            run = self.bots.get(tracked["bot_id"])
+            row = self.state.entry(tracked["journal_id"])
+            if run is None or row is None or row["deleted"] or not row["payload"]:
+                continue
+            old = Group.unpack(row["payload"])
+            messages = [(message or dataclasses.replace(m, text=text)) if m.msg_id == msg_id
+                        else m for m in old.messages]
+            group = Group(messages)
+            if text_hash(group.text) == row["text_hash"]:
+                continue  # a picture or the look changed, not the words
+            await self._redo(run, row, group, "edit")
+        self.state.commit()
+
+    async def _deleted(self, chat_id: int | None, msg_ids: list[int]) -> None:
+        gone: dict[tuple, set[int]] = {}
+        for msg_id in msg_ids:
+            for tracked in self._rows_of(chat_id, msg_id):
+                key = (tracked["bot_id"], tracked["journal_id"])
+                gone.setdefault(key, set()).add(msg_id)
+                self.state.drop_check(tracked["chat_id"], msg_id)
+        for (bot_id, journal_id), ids in gone.items():
+            run, row = self.bots.get(bot_id), self.state.entry(journal_id)
+            if run is None or row is None or row["deleted"] or not row["payload"]:
+                continue
+            old = Group.unpack(row["payload"])
+            rest = [m for m in old.messages if m.msg_id not in ids]
+            if rest:  # one part of a glued message is gone: the rest is an edited message
+                await self._redo(run, row, Group(rest), "edit")
+                continue
+            self.state.mark_deleted(journal_id)
+            self.state.add_change(int(self.clock()), bot_id, journal_id, "delete",
+                                  row["reason"], row["reason"])
+            if retry := self.state.retry_of(journal_id):
+                self.state.drop_retry(retry["id"])
+            card = self.state.card_of(journal_id, bot_id)
+            if card:
+                try:
+                    await run.outbox.show_deleted(card["id"], DELETED_HEAD)
+                except BotError as e:
+                    self.say(f"Бот не смог пометить карточку: {e}")
+            self.say(f"«{old.first.chat_title}»: автор удалил сообщение")
+        self.state.commit()
+
+    def _watch(self, group: Group, reason: str) -> None:
+        if not self.config.watch_changes or reason not in WATCHED:
+            return
+        when = int(self.clock()) + CHECK_STEPS[0]
+        for m in group.messages:
+            self.state.watch(m.chat_id, m.msg_id, text_hash(m.text), when)
+
+    async def _check_some(self) -> None:
+        """Looks again at the watched messages whose time has come, one request per chat."""
+        now = int(self.clock())
+        if now < self._next_checks or not hasattr(self.source, "texts"):
+            return
+        self._next_checks = now + CHECK_PAUSE
+        by_chat: dict[int, list] = {}
+        for row in self.state.due_checks(now):
+            by_chat.setdefault(row["chat_id"], []).append(row)
+        for chat_id, rows in by_chat.items():
+            try:
+                texts = await self.source.texts(chat_id, [r["msg_id"] for r in rows])
+            except Exception as e:  # Telegram asks to wait, no connection…: later
+                self.say(f"Проверка правок отложена: {type(e).__name__}")
+                for r in rows:
+                    self.state.schedule_check(chat_id, r["msg_id"], r["text_hash"], r["step"],
+                                              now + 300)
+                continue
+            for r in rows:
+                if r["msg_id"] not in texts:  # the chat is not read any more
+                    self.state.drop_check(chat_id, r["msg_id"])
+                    continue
+                text = texts[r["msg_id"]]
+                if text is None:
+                    self.queue.append(("delete", (chat_id, [r["msg_id"]])))
+                    self.state.drop_check(chat_id, r["msg_id"])
+                    continue
+                if text_hash(text) != r["text_hash"]:
+                    self.queue.append(("edit", (chat_id, r["msg_id"], text, None)))
+                step = r["step"] + 1
+                if step >= len(CHECK_STEPS):
+                    self.state.drop_check(chat_id, r["msg_id"])
+                else:
+                    self.state.schedule_check(chat_id, r["msg_id"], text_hash(text), step,
+                                              now + CHECK_STEPS[step] - CHECK_STEPS[step - 1])
+        self.state.commit()
 
     def _wants_missed(self, run: BotRun, group: Group) -> bool:
         hours = run.config.catch_up_hours * 3600
@@ -257,6 +471,7 @@ class Live:
             else:
                 self.state.drop_retry(row["id"])
                 self._report(run, group, decision)
+                self._watch(group, decision.reason)
                 if decision.reason == "sent":
                     files = await self._attachments(run, group, {})
                     await self._deliver(run, group, decision, missed, files)
@@ -282,7 +497,8 @@ class Live:
                        files: list) -> None:
         try:
             if not await run.outbox.deliver(group, decision.detail, files, missed,
-                                            extra=decision.values):
+                                            extra=decision.values,
+                                            journal_id=decision.journal_id):
                 self.say("Нет связи с ботом, карточка отправится позже.")
         except BotError as e:
             self.on_event("problem", ("bot", (run.config.id, e)))

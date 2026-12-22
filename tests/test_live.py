@@ -1,3 +1,4 @@
+import json
 import asyncio
 import datetime
 import sys
@@ -43,8 +44,9 @@ class FakeSource:
         return [self.chat, SimpleNamespace(id=-1000000000099, title="Не выбран",
                                            type="public_channel")]
 
-    def listen(self, chats, callback):
+    def listen(self, chats, callback, on_edit=None, on_delete=None):
         self.listened, self.push = chats, callback
+        self.edit, self.delete = on_edit, on_delete
 
     async def latest_id(self, chat):
         return self.latest
@@ -81,11 +83,13 @@ class FakeAI:
 
 class FakeOutbox:
     def __init__(self):
-        self.cards = []
+        self.cards, self.heads = [], []
 
-    async def deliver(self, group, title, attachments=(), missed=False, extra=None):
+    async def deliver(self, group, title, attachments=(), missed=False, extra=None,
+                      journal_id=None, head=""):
         self.cards.append((group.msg_ids, [a.data for a in attachments], missed))
         self.extra = extra
+        self.heads.append(head)
         return True
 
 
@@ -129,21 +133,24 @@ def test_new_chat_starts_from_the_latest_message():
     assert source.listened == [source.chat]  # only the chosen chat
 
 
-def test_live_messages_are_glued_and_sent_once():
+def test_live_message_goes_out_at_once_and_its_continuation_is_glued():
     live, source, outbox, clock = make()
     run(live.start())
     first, second = order(101, "Нужен мастер", has_media=True), order(102, "положить плитку")
     source.push(first)
-    source.push(second)
     source.push(first)  # delivered twice by Telegram
     run(live.step())
-    assert outbox.cards == []  # the author may still be typing
-    settle(live, clock)
-    assert outbox.cards == [([101, 102], [b"jpg"], False)]
+    assert outbox.cards == [([101], [b"jpg"], False)]  # no waiting for the author
+    assert live.state.last_id(10) == 101
+    source.push(second)
+    settle(live, clock, 5)
+    [row] = live.state.recent(5)  # still one message in the journal
+    assert json.loads(row["msg_ids"]) == [101, 102] and row["text"] == "Нужен мастер\nположить плитку"
+    assert [c["kind"] for c in live.state.changes()] == ["glue"]
     assert live.state.last_id(10) == 102
     source.push(second)
     settle(live, clock)
-    assert len(outbox.cards) == 1
+    assert len(live.state.changes()) == 1
 
 
 def test_missed_messages_are_marked_and_old_ones_skipped():
@@ -169,17 +176,14 @@ def test_catch_up_can_be_turned_off():
     assert outbox.cards == [] and state.last_id(10) == 100
 
 
-def test_waiting_message_holds_the_progress_back():
+def test_nothing_waits_so_the_progress_moves_at_once():
     live, source, _, clock = make()
     run(live.start())
     source.push(order(101, author="slow"))
-    clock.now += 20
     source.push(order(102, "Нужен электрик срочно", author="fast", date=NOW + 20))
-    source.push(order(103, "ок", author=None, date=NOW + 20))  # decided at once
+    source.push(order(103, "ок", author=None, date=NOW + 20))
     run(live.step())
-    assert live.state.last_id(10) == 100  # 101 and 102 are still waiting
-    settle(live, clock, 10)  # only 101 is due
-    assert live.state.last_id(10) == 101
+    assert live.state.last_id(10) == 103
 
 
 @pytest.mark.parametrize("failure", [AIUnavailable("down"), AIConfigError("no money")])

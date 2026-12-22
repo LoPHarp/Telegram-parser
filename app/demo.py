@@ -12,10 +12,13 @@ from PySide6.QtWidgets import QApplication
 
 from dataclasses import asdict
 
+from parser_core.ai import Call
 from parser_core.blocks import default_blocks
 from parser_core.cards import CardSettings
-from parser_core.engine import UserError
+from parser_core.config import Config
+from parser_core.engine import Engine, UserError
 from parser_core.lists import KEYWORDS
+from parser_core.state import State
 
 from . import system, theme
 from .core import Core
@@ -47,6 +50,7 @@ class DemoEngine:
         self.emit, self.ready = emit, ready
         self.status, self.problem = "working", ""
         self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
+                       "watch_changes": True,
                        "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
         self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128, read=48_312),
                      _bot("b", "Крупные объекты", {0, 4}, 1_204, read=1_204_517),
@@ -73,6 +77,8 @@ class DemoEngine:
             ("Мамы района", False), ("Новости города", True), ("Барахолка", False),
             ("Земляки", False), ("Бригада", False)))]
         self.forum_topics = [(1, "General"), (7, "Заказы"), (9, "Тесты")]
+        self.config = Config()
+        self.state = _made_up_calls()
 
     def _find(self, bot_id):
         for bot in self.bots:
@@ -81,6 +87,22 @@ class DemoEngine:
         raise UserError("Этой схемы уже нет.")
 
     async def open(self): ...
+
+    # the statistics are counted by the real code, from made-up calls
+    stats = Engine.stats
+    calls_chart = Engine.calls_chart
+    cache_advice = Engine.cache_advice
+    prices = Engine.prices
+
+    async def set_prices(self, model, values):
+        try:
+            clean = {k: float(str(v).replace(",", ".")) for k, v in values.items()}
+        except ValueError:
+            raise UserError("Нужно число, например 0.10.") from None
+        self.config.model_prices[model] = self.config.model_prices.get(model, {}) | clean
+
+    async def set_cache(self, model, mode):
+        return 1
 
     async def close(self): ...
 
@@ -220,6 +242,31 @@ class DemoEngine:
     async def cancel_setup(self): ...
 
     async def set_key(self, key): ...
+
+
+def _made_up_calls() -> State:
+    """Three days of work: Haiku looks at a message every few minutes, Sonnet more rarely."""
+    import random
+
+    state, now, rnd = State(), int(time.time()), random.Random(7)
+    ts = now - 3 * 86400
+    while ts < now:
+        hour = time.localtime(ts).tm_hour
+        ts += rnd.randint(40, 400) if 8 <= hour < 22 else rnd.randint(600, 3000)
+        seeking = rnd.random() < 0.15
+        haiku = Call("claude-haiku-5-5", 700, 20, 0, 0, "5m", 900)
+        state.add_call(ts, "a", None, 1, haiku, haiku.cost(), seeking)
+        if seeking:
+            sonnet = Call("claude-sonnet-5-5", 3200, 180, 0, 0, "none", 6000)
+            state.add_call(ts + 3, "a", None, 2, sonnet, sonnet.cost(), rnd.random() < 0.4)
+            if rnd.random() < 0.25:
+                state.add_call(ts + 200, "a", None, 2, sonnet, sonnet.cost(), True, "edit")
+                state.add_change(ts + 200, "a", 1, "edit", "sent", "sent", 2)
+    for before, after, block in (("ai_dropped", "sent", 1), ("ai_dropped", "ai_dropped", 2),
+                                 ("too_short", "sent", 0)):
+        state.add_change(now - 5000, "a", 2, "glue", before, after, block)
+    state.add_change(now - 4000, "a", 3, "delete", "sent", "sent")
+    return state
 
 
 class NoAutostart:
