@@ -1,11 +1,13 @@
 """Charts drawn by hand: stacked columns that answer to the pointer, and plain bars."""
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import theme
+from parser_core.i18n import tr
+
+from . import motion, theme
 
 # a model keeps its color everywhere; the three are told apart by color-blind people too
 MODEL_COLORS = {"claude-haiku-5-5": "#3987e5", "claude-sonnet-5-5": "#c98500",
@@ -65,14 +67,15 @@ class Columns(QWidget):
         self.format = str
         self.whole = True
         self.clickable = True
-        self.empty_text = "За это время нейросети не вызывались"
+        self.empty_text = tr("За это время нейросети не вызывались")
         self.current = -1  # the column under the pointer or chosen with the keys
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(330)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._grown = 1.0
-        self._growth = QVariantAnimation(self, duration=200, startValue=0.0, endValue=1.0)
+        self._growth = QVariantAnimation(self, duration=450, startValue=0.0, endValue=1.0)
+        self._growth.setEasingCurve(QEasingCurve.OutCubic)
         self._growth.valueChanged.connect(self._grow)
 
     def sizeHint(self):
@@ -85,7 +88,7 @@ class Columns(QWidget):
             self.current = -1
         self.columns, self.series = columns, series
         self.format, self.whole, self.clickable = value_format, whole, clickable
-        if fresh and self.isVisible():
+        if fresh and self.isVisible() and motion.enabled():
             self._growth.stop()
             self._growth.start()
         self._set_current(self.current)
@@ -289,12 +292,25 @@ class Rows(QWidget):
     def __init__(self):
         super().__init__()
         self.rows: list[tuple[str, float, str, str]] = []  # name, value, its text, color
+        self._grown = 1.0
+        self._growth = None
 
-    def show_rows(self, rows: list[tuple[str, float, str, str]]) -> None:
+    def show_rows(self, rows: list[tuple[str, float, str, str]], fresh: bool = False) -> None:
         self.rows = rows
+        if fresh and self.isVisible() and motion.enabled():
+            if self._growth:
+                self._growth.stop()
+            self._growth = motion.run(self, 600, self._grow, self._stopped)
         self.setFixedHeight(max(len(rows), 1) * self.LINE)
         self.setAccessibleDescription("; ".join(f"{name}: {text}" for name, _, text, _ in rows))
         self.update()
+
+    def _grow(self, k: float) -> None:
+        self._grown = k
+        self.update()
+
+    def _stopped(self) -> None:
+        self._growth, self._grown = None, 1.0
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -309,7 +325,8 @@ class Rows(QWidget):
             painter.setPen(QColor(theme.TEXT))
             painter.drawText(QRectF(0, y, self.width(), 26), Qt.AlignRight | Qt.AlignVCenter, text)
             for width, fill in ((self.width(), "#232326"),
-                                (max(self.width() * value / top, 4) if value else 0, color)):
+                                (max(self.width() * value / top * self._grown, 4) if value else 0,
+                                 color)):
                 path = QPainterPath()
                 path.addRoundedRect(QRectF(0, y + 30, width, 14), 4, 4)
                 painter.fillPath(path, QColor(fill))

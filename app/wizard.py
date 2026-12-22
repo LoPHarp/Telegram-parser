@@ -9,33 +9,35 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parser_core.i18n import N_, tr
+
 from . import icons, theme
 from .chat_list import ChatList
 from .setup_steps import ApiStep, BotStep, KeyStep, LoginStep, Step
-from .widgets import ToggleRow, button, label, row, scrolled
+from .widgets import LanguageButton, ToggleRow, button, label, row, scrolled
 
 
 class WelcomeStep(Step):
-    title = "Добро пожаловать"
-    text = ("Программа читает ваши чаты в Telegram, находит в них заказы и присылает их "
-            "вам через бота. Настроим её за несколько шагов.")
+    title = N_("Добро пожаловать")
+    text = N_("Программа читает ваши чаты в Telegram, находит в них заказы и присылает их "
+              "вам через бота. Настроим её за несколько шагов.")
 
     def build(self) -> None:
-        self.box.addLayout(row(button("Начать", "big", self.done.emit), None))
+        self.box.addLayout(row(button(tr("Начать"), "big", self.done.emit), None))
 
 
 class NewBotStep(Step):
-    title = "Первая схема"
-    text = ("Схема слушает выбранные чаты, отбирает из них заказы и присылает через "
-            "Telegram-бота. Потом можно добавить ещё. Как назовём первую?")
+    title = N_("Первая схема")
+    text = N_("Схема слушает выбранные чаты, отбирает из них заказы и присылает через "
+              "Telegram-бота. Потом можно добавить ещё. Как назовём первую?")
     created = Signal(str)
 
     def build(self) -> None:
-        self.name = QLineEdit(placeholderText="Например: Заказы")
+        self.name = QLineEdit(placeholderText=tr("Например: Заказы"))
         self.name.setMaxLength(60)
         self.name.returnPressed.connect(self.save)
         self.box.addWidget(self.name)
-        self.next = button("Дальше", "main", self.save)
+        self.next = button(tr("Дальше"), "main", self.save)
         self.box.addLayout(row(self.next, None))
 
     def save(self) -> None:
@@ -51,13 +53,13 @@ class NewBotStep(Step):
 
 
 class ChatsStep(Step):
-    title = "Где искать заказы"
-    text = "Включите чаты, которые будет читать эта схема."
+    title = N_("Где искать заказы")
+    text = N_("Включите чаты, которые будет читать эта схема.")
 
     def build(self) -> None:
         self.list = ChatList(self.core)
         self.list.setMinimumHeight(330)
-        self.next = button("Дальше", "main", self.done.emit)
+        self.next = button(tr("Дальше"), "main", self.done.emit)
         self.next.setEnabled(False)
         self.list.changed.connect(lambda number: self.next.setEnabled(number > 0))
         self.box.addWidget(self.list, 1)
@@ -69,24 +71,24 @@ class ChatsStep(Step):
 
 
 class FinishStep(Step):
-    title = "Всё готово"
-    text = "Осталось решить два вопроса. Потом их можно поменять в настройках."
+    title = N_("Всё готово")
+    text = N_("Осталось решить два вопроса. Потом их можно поменять в настройках.")
 
     def __init__(self, core, autostart):
         self.autostart = autostart
         super().__init__(core)
 
     def build(self) -> None:
-        self.auto = ToggleRow("Запускать вместе с Windows",
+        self.auto = ToggleRow(tr("Запускать вместе с Windows"),
                               "" if self.autostart.supported else
-                              "Работает в установленной программе на Windows.",
+                              tr("Работает в установленной программе на Windows."),
                               self.autostart.supported)
         self.auto.toggle.setEnabled(self.autostart.supported)
-        self.awake = ToggleRow("Не давать компьютеру засыпать",
-                               "Пока компьютер спит, заказы не приходят.", True)
+        self.awake = ToggleRow(tr("Не давать компьютеру засыпать"),
+                               tr("Пока компьютер спит, заказы не приходят."), True)
         self.box.addWidget(self.auto)
         self.box.addWidget(self.awake)
-        self.box.addLayout(row(button("Начать работу", "big", self._finish), None))
+        self.box.addLayout(row(button(tr("Начать работу"), "big", self._finish), None))
 
     def _finish(self) -> None:
         self.autostart.set(self.auto.toggle.isChecked())
@@ -114,14 +116,16 @@ class Wizard(QWidget):
         brand = QLabel()
         brand.setPixmap(icons.pixmap("brand", 38, theme.BRONZE))
         self.progress = label("", "muted")
-        outer.addLayout(row(brand, label("Telegram парсер", "brand"), None, self.progress))
+        self.language = LanguageButton()  # only on the first step: a switch starts anew
+        outer.addLayout(row(brand, label(tr("Telegram парсер"), "brand"), None, self.progress,
+                          self.language))
         outer.addSpacing(20)
         self.stack = QStackedWidget()
         for _, step in self.steps:
             self.stack.addWidget(self._frame(step))
             step.done.connect(self._next)
         outer.addWidget(self.stack, 1)
-        self.back = button(" Назад", "link", self._previous, "back")
+        self.back = button(tr(" Назад"), "link", self._previous, "back")
         outer.addLayout(row(self.back, None))
 
     @staticmethod
@@ -133,8 +137,8 @@ class Wizard(QWidget):
         middle.setMaximumWidth(760)
         box = QVBoxLayout(middle)
         box.setSpacing(16)
-        box.addWidget(label(step.title, "status"))
-        box.addWidget(label(step.text, "muted", wrap=True))
+        box.addWidget(label(tr(step.title), "status"))
+        box.addWidget(label(tr(step.text), "muted", wrap=True))
         box.addSpacing(6)
         box.addWidget(step, 1)
         sides.addStretch(1)
@@ -167,8 +171,9 @@ class Wizard(QWidget):
         self.number = number
         self.stack.setCurrentIndex(number)
         last = len(self.steps) - 1
-        self.progress.setText(f"Шаг {number} из {last - 1}" if 0 < number < last else "")
+        self.progress.setText(tr("Шаг {} из {}", number, last - 1) if 0 < number < last else "")
         self.back.setVisible(0 < number < last)
+        self.language.setVisible(number == 0)
         self._step().on_show()
 
     def _step(self) -> Step:

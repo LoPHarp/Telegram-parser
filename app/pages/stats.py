@@ -4,17 +4,19 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
+from parser_core.i18n import N_, tr
 from parser_core.stats import GAPS, model_name
 
+from .. import motion
 from ..charts import NEUTRAL, Columns, Dot, Rows, model_color
 from ..widgets import Page, button, card, clear, label, plural, row, spaced
 
-PERIODS = (("today", "Сегодня"), ("week", "Неделя"), ("all", "Всё время"))
-MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
-          "сентября", "октября", "ноября", "декабря")
-DAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
-SHORT_DAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
-MEASURES = (("calls", "Вызовы"), ("cost", "Деньги"))
+PERIODS = (("today", N_("Сегодня")), ("week", N_("Неделя")), ("all", N_("Всё время")))
+# one text for all of them: translators see the whole row
+MONTHS = N_("января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря")
+DAYS = N_("понедельник|вторник|среда|четверг|пятница|суббота|воскресенье")
+SHORT_DAYS = N_("пн|вт|ср|чт|пт|сб|вс")
+MEASURES = (("calls", N_("Вызовы")), ("cost", N_("Деньги")))
 WIDE = 900  # narrower than this, the pairs of cards stand one under another
 
 
@@ -39,11 +41,15 @@ def percent(part: float, whole: float) -> str:
     if not whole or not part:
         return "0%"
     share = 100 * part / whole
-    return "меньше 1%" if share < 1 else f"{share:.0f}%"
+    return tr("меньше 1%") if share < 1 else f"{share:.0f}%"
+
+
+def one_of(names: str, number: int) -> str:
+    return tr(names).split("|")[number]
 
 
 def day_text(d: datetime) -> str:
-    return f"{d.day} {MONTHS[d.month - 1]}"
+    return f"{d.day} {one_of(MONTHS, d.month - 1)}"
 
 
 def span_text(first: datetime, last: datetime) -> str:
@@ -68,14 +74,16 @@ class Chart(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(10)
-        self.back = button("← Назад", "small", self.go_back)
+        self.back = button(tr("← Назад"), "small", self.go_back)
         self.earlier = button("‹", "small", lambda: self._move(-1))
         self.later = button("›", "small", lambda: self._move(1))
-        self.earlier.setAccessibleName("Раньше")
-        self.later.setAccessibleName("Позже")
+        self.earlier.setAccessibleName(tr("Раньше"))
+        self.later.setAccessibleName(tr("Позже"))
         self.title = label("", "strong")
         self.measure_buttons = {
-            key: button(name, "chip", lambda k=key: self.set_measure(k)) for key, name in MEASURES}
+            key: button(tr(name), "chip", lambda k=key: self.set_measure(k))
+            for key, name in MEASURES
+        }
         for item in self.measure_buttons.values():
             item.setCheckable(True)
         box.addLayout(row(self.back, self.earlier, self.title, self.later, None,
@@ -162,9 +170,13 @@ class Chart(QWidget):
         self.later.setVisible(self._movable())
         self.later.setEnabled(self._movable() and self._neighbor(1) is not None)
         self.title.setText(self._title())
-        self.hint.setText({"weeks": "Нажмите на неделю, чтобы увидеть её по дням",
-                           "days": "Нажмите на день, чтобы увидеть его по часам",
-                           "hours": "Нажмите на час, чтобы увидеть его по минутам"}.get(kind, ""))
+        self.hint.setText(
+            {
+                "weeks": tr("Нажмите на неделю, чтобы увидеть её по дням"),
+                "days": tr("Нажмите на день, чтобы увидеть его по часам"),
+                "hours": tr("Нажмите на час, чтобы увидеть его по минутам"),
+            }.get(kind, "")
+        )
         models = self.data["models"]
         clear(self.legend)
         for model in models:
@@ -182,7 +194,7 @@ class Chart(QWidget):
         first = datetime.fromtimestamp(self.data["start"])
         kind = self.data["kind"]
         if kind == "hours":
-            return f"{day_text(first)}, {DAYS[first.weekday()]}"
+            return f"{day_text(first)}, {one_of(DAYS, first.weekday())}"
         if kind == "minutes":
             return f"{day_text(first)}, {self._hour(first)}"
         last = datetime.fromtimestamp(self.data["buckets"][-1]["start"])
@@ -202,17 +214,25 @@ class Chart(QWidget):
             name, title = f":{d.minute:02d}" if d.minute % 5 == 0 else "", f"{d:%H:%M}"
         elif kind == "days":
             few = len(self.data["buckets"]) <= 7
-            name = f"{SHORT_DAYS[d.weekday()]}, {d.day}" if few else str(d.day)
-            title = f"{day_text(d)}, {DAYS[d.weekday()]}"
+            name = f"{one_of(SHORT_DAYS, d.weekday())}, {d.day}" if few else str(d.day)
+            title = f"{day_text(d)}, {one_of(DAYS, d.weekday())}"
         else:
             name, title = f"{d.day}.{d.month:02d}", span_text(d, d + timedelta(days=6))
         used = [(m, *bucket["models"][m]) for m in self.data["models"] if m in bucket["models"]]
         count, cost = sum(u[1] for u in used), sum(u[2] for u in used)
-        return {"label": name, "title": title, "wide": kind == "minutes",
-                "values": {m: (c if self.measure == "calls" else price) for m, c, price in used},
-                "lines": [(model_color(m), f"{model_name(m)}: {calls_text(c)}, {money(price)}")
-                          for m, c, price in used],
-                "total": f"Всего: {calls_text(count)}, {money(cost)}" if used else "Вызовов не было"}
+        return {
+            "label": name,
+            "title": title,
+            "wide": kind == "minutes",
+            "values": {m: (c if self.measure == "calls" else price) for m, c, price in used},
+            "lines": [
+                (model_color(m), f"{model_name(m)}: {calls_text(c)}, {money(price)}")
+                for m, c, price in used
+            ],
+            "total": tr("Всего: {}, {}", calls_text(count), money(cost))
+            if used
+            else tr("Вызовов не было"),
+        }
 
 
 class StatsPage(Page):
@@ -223,14 +243,15 @@ class StatsPage(Page):
         super().__init__(core)
         self.period = "week"
         self.data: dict = {}
+        self._fresh = False  # just opened: the numbers count up and the bars grow
         self._opened: set[str] = set()  # the models whose details are unfolded
-        self.box.addLayout(row(button(" Все схемы", "link", self.back.emit, "back"), None))
+        self.box.addLayout(row(button(tr(" Все схемы"), "link", self.back.emit, "back"), None))
         top = QHBoxLayout()
-        top.addWidget(label("Статистика", "title"))
+        top.addWidget(label(tr("Статистика"), "title"))
         top.addStretch()
-        top.addWidget(button("Нужен ли кэш?", "", self.open_cache.emit), 0, Qt.AlignVCenter)
+        top.addWidget(button(tr("Нужен ли кэш?"), "", self.open_cache.emit), 0, Qt.AlignVCenter)
         self.box.addLayout(top)
-        self.period_buttons = {key: button(name, "tab", lambda k=key: self._set_period(k))
+        self.period_buttons = {key: button(tr(name), "tab", lambda k=key: self._set_period(k))
                                for key, name in PERIODS}
         for item in self.period_buttons.values():
             item.setCheckable(True)
@@ -241,28 +262,28 @@ class StatsPage(Page):
         self.tiles = self._grid()
         self.numbers = {}
         self.tile_cards = []
-        for key, name in (("cost", "Потрачено"), ("checked", "Проверено нейросетями"),
-                          ("orders", "Найдено заказов"), ("price", "Цена одного заказа")):
+        for key, name in (("cost", tr("Потрачено")), ("checked", tr("Проверено нейросетями")),
+                          ("orders", tr("Найдено заказов")), ("price", tr("Цена одного заказа"))):
             self.numbers[key] = label("", "title")
             self.tile_cards.append(card(label(name, "muted"), self.numbers[key], spacing=4))
 
-        self.box.addWidget(label("Нейросети по времени", "section"))
+        self.box.addWidget(label(tr("Нейросети по времени"), "section"))
         self.chart = Chart(core)
         self.box.addWidget(card(self.chart))
 
         self.pair = self._grid()
         self.funnel, self.spending = Rows(), Rows()
         self.pair_cards = [
-            card(label("Путь сообщений", "caption"), self.funnel, self._stretch(), spacing=16),
-            card(label("Расходы по моделям", "caption"), self.spending, self._stretch(),
+            card(label(tr("Путь сообщений"), "caption"), self.funnel, self._stretch(), spacing=16),
+            card(label(tr("Расходы по моделям"), "caption"), self.spending, self._stretch(),
                  spacing=16)]
 
-        self.models_title = label("Что сделала каждая модель", "section")
+        self.models_title = label(tr("Что сделала каждая модель"), "section")
         self.box.addWidget(self.models_title)
         self.models = self._grid()
         self.model_cards: list[QWidget] = []
 
-        self.changes_title = label("Правки и удаления", "section")
+        self.changes_title = label(tr("Правки и удаления"), "section")
         self.box.addWidget(self.changes_title)
         self.rechecks = QVBoxLayout()
         self.rechecks.setSpacing(6)
@@ -335,6 +356,7 @@ class StatsPage(Page):
     def refresh(self, fresh: bool = False) -> None:
         for key, item in self.period_buttons.items():
             item.setChecked(key == self.period)
+        self._fresh = self._fresh or fresh
         self.core.ask(self, "stats", self.period, done=self.show_data)
         self.chart.refresh(fresh)
 
@@ -346,28 +368,40 @@ class StatsPage(Page):
         self.since.setVisible(first is not None)
         if first is not None:
             d = datetime.fromtimestamp(first)
-            self.since.setText(f"Считается с {day_text(d)}, {d:%H:%M}, с первого "
-                               "записанного вызова нейросети.")
+            self.since.setText(tr("Считается с {}, {:%H:%M}, с первого записанного вызова "
+                                  "нейросети.", day_text(d), d))
         orders = data["sent"]
-        for key, text in (("cost", short_money(data["cost"])), ("checked", spaced(data["checked"])),
-                          ("orders", spaced(orders)),
-                          ("price", short_money(data["cost"] / orders) if orders else "—")):
-            self.numbers[key].setText(text)
+        count = lambda v: spaced(round(v))  # noqa: E731
+        for key, value, text in (
+                ("cost", data["cost"], short_money), ("checked", data["checked"], count),
+                ("orders", orders, count),
+                ("price", data["cost"] / orders if orders else None, short_money)):
+            self._show_number(key, value, text)
         received = data["received"]
-        steps = [("Пришло сообщений", received, NEUTRAL)]
-        steps += [(f"Проверила {m['name']}", m["messages"], model_color(m["model"]))
+        steps = [(tr("Пришло сообщений"), received, NEUTRAL)]
+        steps += [(tr("Проверила {}", m['name']), m["messages"], model_color(m["model"]))
                   for m in data["models"]]
-        steps.append(("Заказы", orders, "#e4e4e0"))
+        steps.append((tr("Заказы"), orders, "#e4e4e0"))
+        fresh, self._fresh = self._fresh, False
         self.funnel.show_rows([
             (name, value, spaced(value) if not number or not received else
              f"{spaced(value)} · {percent(value, received)}", color)
-            for number, (name, value, color) in enumerate(steps)])
+            for number, (name, value, color) in enumerate(steps)], fresh)
         self.spending.show_rows([
             (m["name"], m["cost"], f"{money(m['cost'])} · {percent(m['cost'], data['cost'])}",
              model_color(m["model"])) for m in data["models"]]
-            or [("Расходов не было", 0, "$0", NEUTRAL)])
+            or [(tr("Расходов не было"), 0, "$0", NEUTRAL)], fresh)
         self._show_models()
         self._show_changes(data["rechecks"], data["recheck_on"])
+
+    def _show_number(self, key: str, value: float | None, text) -> None:
+        """Counts up when the page has just been opened; later it simply changes."""
+        if value is None:
+            motion.count_up(self.numbers[key], 0, lambda _: "—")
+        elif self._fresh:
+            motion.count_up(self.numbers[key], value, text)
+        elif not getattr(self.numbers[key], "counting", None):
+            self.numbers[key].setText(text(value))
 
     def _show_models(self) -> None:
         clear(self.models)
@@ -383,26 +417,49 @@ class StatsPage(Page):
         opened = m["model"] in self._opened
         head = QWidget()
         line = row(Dot(model_color(m["model"])), label(m["name"], "botname"), None,
-                   button("Свернуть" if opened else "Подробнее", "link",
+                   button(tr("Свернуть") if opened else tr("Подробнее"), "link",
                           lambda: self._unfold(m["model"])))
         head.setLayout(line)
         lines = [
             head,
-            label(f"Проверено: {spaced(m['messages'])} · пропущено дальше: {spaced(m['passed'])}"
-                  f" · отсеяно: {spaced(m['stopped'])}", "text", wrap=True),
-            label(f"Потрачено: {money(m['cost'])}", "strong")]
+            label(tr("Проверено: {} · пропущено дальше: {} · отсеяно: {}", spaced(m['messages']),
+                     spaced(m['passed']), spaced(m['stopped'])), "text", wrap=True),
+            label(tr("Потрачено: {}", money(m['cost'])), "strong")]
         if self.data["recheck_on"]:
-            lines.append(label(f"Повторных проверок после правок: {spaced(m['reruns'])}", "muted"))
+            lines.append(
+                label(tr("Повторных проверок после правок: {}", spaced(m["reruns"])), "muted")
+            )
         if opened:
             lines += [
-                label(f"Токены: вход {spaced(m['input'])} · ответ {spaced(m['output'])} · "
-                      f"запись в кэш {spaced(m['cache_write'])} · чтение из кэша "
-                      f"{spaced(m['cache_read'])}", "muted", wrap=True),
-                label(f"В среднем {m['per_hour']:.1f} вызовов в час · сегодня "
-                      f"{spaced(m['totals']['today'])} · за неделю {spaced(m['totals']['week'])}"
-                      f" · всего {spaced(m['totals']['all'])}", "muted", wrap=True),
-                label("Паузы между вызовами: " + " · ".join(
-                    f"{name} {spaced(m['gaps'][key])}" for key, name in GAPS), "muted", wrap=True)]
+                label(
+                    tr(
+                        "Токены: вход {} · ответ {} · запись в кэш {} · чтение из кэша {}",
+                        spaced(m["input"]),
+                        spaced(m["output"]),
+                        spaced(m["cache_write"]),
+                        spaced(m["cache_read"]),
+                    ),
+                    "muted",
+                    wrap=True,
+                ),
+                label(
+                    tr(
+                        "В среднем {:.1f} вызовов в час · сегодня {} · за неделю {} · всего {}",
+                        m["per_hour"],
+                        spaced(m["totals"]["today"]),
+                        spaced(m["totals"]["week"]),
+                        spaced(m["totals"]["all"]),
+                    ),
+                    "muted",
+                    wrap=True,
+                ),
+                label(
+                    tr("Паузы между вызовами: ")
+                    + " · ".join(f"{tr(name)} {spaced(m['gaps'][key])}" for key, name in GAPS),
+                    "muted",
+                    wrap=True,
+                ),
+            ]
         lines.append(self._stretch())
         return card(*lines, spacing=6)
 
@@ -415,20 +472,32 @@ class StatsPage(Page):
         if not shown:
             return
         add = self.rechecks.addWidget
-        add(label(f"Изменено сообщений: {spaced(r['edited'])} · дописано: {spaced(r['glued'])} "
-                  f"· удалено: {spaced(r['deleted'])}", "text", wrap=True))
+        add(label(tr("Изменено сообщений: {} · дописано: {} · удалено: {}", spaced(r['edited']),
+                     spaced(r['glued']), spaced(r['deleted'])), "text", wrap=True))
         if not recheck_on:
             return
-        add(label(f"Стали заказами после правки: {spaced(r['became_orders'])} · перестали быть "
-                  f"заказами: {spaced(r['lost_orders'])} · проверили зря (ничего не "
-                  f"изменилось): {spaced(r['wasted'])}", "text", wrap=True))
+        add(label(tr("Стали заказами после правки: {} · перестали быть заказами: {} · проверили "
+                     "зря (ничего не изменилось): {}", spaced(r['became_orders']),
+                     spaced(r['lost_orders']), spaced(r['wasted'])), "text", wrap=True))
         for case in r["cases"].values():
             if case["count"]:
-                add(label(f"{case['name']}: {spaced(case['count'])}, заказов после этого: "
-                          f"{spaced(case['orders'])}", "muted", wrap=True))
-        add(label(f"Повторные проверки стоили {money(r['cost'])}.", "strong"))
+                add(label(tr("{}: {}, заказов после этого: {}", case['name'],
+                             spaced(case['count']), spaced(case['orders'])), "muted", wrap=True))
+        add(label(tr("Повторные проверки стоили {}.", money(r['cost'])), "strong"))
         for m in r["models"]:
             if m["reruns"]:
-                add(label(f"{m['name']}: {spaced(m['reruns'])} повторных вызовов, "
-                          f"{spaced(m['tokens'])} токенов, {money(m['cost'])}. Расход на эту "
-                          f"модель вырос в {m['growth']:.2f} раза.", "muted", wrap=True))
+                add(
+                    label(
+                        tr(
+                            "{}: {} повторных вызовов, {} токенов, {}. Расход на эту модель "
+                            "вырос в {:.2f} раза.",
+                            m["name"],
+                            spaced(m["reruns"]),
+                            spaced(m["tokens"]),
+                            money(m["cost"]),
+                            m["growth"],
+                        ),
+                        "muted",
+                        wrap=True,
+                    )
+                )

@@ -7,9 +7,10 @@ from PySide6.QtCore import QObject, Signal
 from shiboken6 import isValid
 
 from parser_core.engine import UserError
+from parser_core.i18n import N_, tr
 
 log = logging.getLogger(__name__)
-OOPS = "Что-то пошло не так. Попробуйте ещё раз."
+OOPS = N_("Что-то пошло не так. Попробуйте ещё раз.")
 
 
 class Core(QObject):
@@ -74,4 +75,4 @@ class Core(QObject):
         if not isinstance(error, UserError):
             log.error("%s failed", method, exc_info=error)
         if failed:
-            failed(str(error) if isinstance(error, UserError) else OOPS)
+            failed(str(error) if isinstance(error, UserError) else tr(OOPS))

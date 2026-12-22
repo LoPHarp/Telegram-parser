@@ -12,10 +12,11 @@ from pathlib import Path
 
 from .cards import author_link, message_link
 from .models import Group
+from .i18n import N_, tr
 from .pipeline import REASONS
 
 FILES = {"orders": "orders.jsonl", "dropped": "dropped.jsonl", "all": "all.jsonl"}
-MARKS = {"no": "не заказ", "ad": "реклама", "yes": "это был заказ"}
+MARKS = {"no": N_("не заказ"), "ad": N_("реклама"), "yes": N_("это был заказ")}
 BATCH = 2000  # short reads: the running program must not wait for the export
 
 
@@ -44,9 +45,9 @@ def record(row, names: dict[str, str] | None = None) -> dict:
         "author": row["author_name"],
         "text": row["text"],
         "result": row["reason"],
-        "reason": REASONS.get(row["reason"], row["reason"]),
+        "reason": tr(REASONS.get(row["reason"], row["reason"])),
         "detail": row["detail"] or None,
-        "mark": MARKS.get(row["mark"]),
+        "mark": tr(MARKS[row["mark"]]) if row["mark"] in MARKS else None,
         "ai": json.loads(row["verdict"]) if row["verdict"] else None,
         "link": None, "author_link": None, "messages": None,
     }

@@ -9,26 +9,28 @@ from .blocks import (Answer, Block, answer_values, as_text, message_values, pass
                      render_prompt, title_of)
 from .config import BotConfig
 from .filters import Filters
+from .i18n import N_, tr
+from .marks import ANSWER, FIELD, OWN
 from .models import Group
 from .state import State
 
 
 # the journal in plain words
 REASONS = {
-    "service": "Служебное сообщение или бот",
-    "no_text": "Без текста",
-    "too_short": "Слишком короткое",
-    "duplicate": "Такое уже было",
-    "blacklist": "Автор в чёрном списке",
-    "stop_word": "Есть слово из списка «Игнорировать»",
-    "ad_pattern": "Похоже на рекламу",
-    "no_keywords": "Нет слов про ремонт и стройку",
-    "ai_not_seeking": "Человек не ищет исполнителя",
-    "ai_not_match": "Не подходит бригаде",
-    "ai_dropped": "Отсеяла нейросеть",
-    "pending_ai": "Ждёт проверки",
-    "ai_late": "Не удалось проверить вовремя",
-    "sent": "Заказ, прислан вам",
+    "service": N_("Служебное сообщение или бот"),
+    "no_text": N_("Без текста"),
+    "too_short": N_("Слишком короткое"),
+    "duplicate": N_("Такое уже было"),
+    "blacklist": N_("Автор в чёрном списке"),
+    "stop_word": N_("Есть слово из списка «Игнорировать»"),
+    "ad_pattern": N_("Похоже на рекламу"),
+    "no_keywords": N_("Нет слов про ремонт и стройку"),
+    "ai_not_seeking": N_("Человек не ищет исполнителя"),
+    "ai_not_match": N_("Не подходит бригаде"),
+    "ai_dropped": N_("Отсеяла нейросеть"),
+    "pending_ai": N_("Ждёт проверки"),
+    "ai_late": N_("Не удалось проверить вовремя"),
+    "sent": N_("Заказ, прислан вам"),
 }
 
 
@@ -72,7 +74,7 @@ class Pipeline:
         if dropped := self.filters.check(group):
             decision = Decision(*dropped)
         elif self.ai is None:
-            decision = Decision("pending_ai", "ИИ не запускался")
+            decision = Decision("pending_ai", tr("ИИ не запускался"))
         else:
             decision = await self._ask_ai(group)
         decision.journal_id = self.state.log(group, decision.reason, decision.detail,
@@ -95,7 +97,7 @@ class Pipeline:
             if dropped := self.filters.check(group):
                 decision = Decision(*dropped)
             elif self.ai is None:
-                decision = Decision("pending_ai", "ИИ не запускался")
+                decision = Decision("pending_ai", tr("ИИ не запускался"))
             else:
                 decision = await self._ask_ai(group)
         else:
@@ -121,9 +123,9 @@ class Pipeline:
                               row["reason"], row["reason"])  # no block: nothing was asked
         values = {}
         for number, step in enumerate(json.loads(row["verdict"] or "[]"), 1):
-            values[f"ответ блока {number}"] = step["answer"]
+            values[ANSWER.format(number)] = step["answer"]
             for name, value in (step.get("fields") or {}).items():
-                values[f"блок {number}: {name}"] = as_text(value)
+                values[FIELD.format(number, name)] = as_text(value)
         return values
 
     def _resume_point(self, row) -> int | None:
@@ -188,10 +190,10 @@ class Pipeline:
             if number > start and answer.call is not None:
                 calls.append((number, answer.call, ok))
             if not ok:
-                return Decision("ai_dropped", f"блок {number} «{block.name}»: {why}", steps,
-                                calls=calls, from_block=start + 1)
+                return Decision("ai_dropped", tr("блок {} «{}»: {}", number, block.name, why),
+                                steps, calls=calls, from_block=start + 1)
         answers_only = {k: v for k, v in values.items()
-                        if k.startswith(("ответ блока", "блок "))}
+                        if k.startswith(OWN)}
         return Decision("sent", title_of(answers, group.text), steps, values=answers_only,
                         calls=calls, from_block=start + 1)
 

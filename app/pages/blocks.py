@@ -27,6 +27,8 @@ from parser_core.blocks import (
     message_values,
     render,
 )
+from parser_core.i18n import N_, tr
+from parser_core.marks import ANSWER, shown, translated
 from parser_core.models import Group, Message
 
 from ..widgets import (
@@ -43,11 +45,11 @@ from ..widgets import (
     scrolled,
 )
 
-SAMPLE_TEXT = ("Добрый день! Нужно положить плитку в ванной, примерно 6 кв.м. Материал уже есть. "
-               "Бюджет около 600. Пишите в личку.")
-SAMPLE_VALUES = {"bool": "да", "number": "0.8", "text": "…", "other": "…"}
-NO_FILTER = ("Этот блок ничего не отсеивает: все сообщения пойдут дальше, к следующей нейросети. "
-             "Чтобы отсеивать, включите «Ответ по полям» и добавьте условие.")
+SAMPLE_TEXT = N_("Добрый день! Нужно положить плитку в ванной, примерно 6 кв.м. Материал уже есть. "
+                 "Бюджет около 600. Пишите в личку.")
+SAMPLE_VALUES = {"bool": N_("да"), "number": "0.8", "text": "…", "other": "…"}
+NO_FILTER = N_("Этот блок ничего не отсеивает: все сообщения пойдут дальше, к следующей нейросети. "
+               "Чтобы отсеивать, включите «Ответ по полям» и добавьте условие.")
 
 
 def combo(width: int = 6) -> QComboBox:
@@ -60,25 +62,25 @@ def combo(width: int = 6) -> QComboBox:
 
 
 def short_model(model: str) -> str:
-    return MODELS.get(model, model).split(" (")[0]
+    return tr(MODELS.get(model, model)).split(" (")[0]
 
 
 def sample_values(blocks: list[Block], index: int) -> dict[str, str]:
     """Made-up values for the preview: a message and the answers of the earlier blocks."""
-    message = Message(chat_id=123, chat_title="Ремонт и стройка", msg_id=456,
-                      date=int(time.time()) - 300, author_id="1", author_name="Анна",
-                      text=SAMPLE_TEXT, has_media=True, chat_type="private_supergroup",
+    message = Message(chat_id=123, chat_title=tr("Ремонт и стройка"), msg_id=456,
+                      date=int(time.time()) - 300, author_id="1", author_name=tr("Анна"),
+                      text=tr(SAMPLE_TEXT), has_media=True, chat_type="private_supergroup",
                       author_username="anna_k")
-    values = message_values(Group([message]), [("Продаю окна недорого", "реклама"),
-                                               ("Кто знает хорошего юриста?", "не заказ")])
+    values = message_values(Group([message]), [(tr("Продаю окна недорого"), tr("реклама")),
+                                               (tr("Кто знает хорошего юриста?"), tr("не заказ"))])
     for number, block in enumerate(blocks[:index], 1):
         if block.use_fields and block.fields:
             data = {f.name: (f.options[0] if f.kind == "choice" and f.options else
-                             SAMPLE_VALUES.get(f.kind, "…")) for f in block.fields}
+                             tr(SAMPLE_VALUES.get(f.kind, "…"))) for f in block.fields}
             text = "\n".join(f"{name}: {value}" for name, value in data.items())
             answer = Answer(text=text, data=data)
         else:
-            answer = Answer(text=f"(ответ блока {number} обычным текстом)")
+            answer = Answer(text=tr("(ответ блока {} обычным текстом)", number))
         values |= answer_values(number, block, answer)
     return values
 
@@ -95,18 +97,18 @@ class FieldRow(QFrame):
         box = QVBoxLayout(self)
         box.setContentsMargins(16, 12, 12, 12)
         box.setSpacing(8)
-        self.name = QLineEdit(data.get("name", ""), placeholderText="Название поля")
+        self.name = QLineEdit(data.get("name", ""), placeholderText=tr("Название поля"))
         self.name.setMaxLength(40)
         self.kind = combo()
         for key, text in KINDS.items():
-            self.kind.addItem(text, key)
+            self.kind.addItem(tr(text), key)
         self.kind.setCurrentIndex(max(0, self.kind.findData(data.get("kind", "bool"))))
         remove = button("✕", "icon", lambda: self.removed.emit(self))
-        remove.setToolTip("Убрать поле")
+        remove.setToolTip(tr("Убрать поле"))
         box.addLayout(row(self.name, self.kind, remove, spacing=8))
-        self.hint = QLineEdit(data.get("hint", ""), placeholderText="Что писать в это поле")
+        self.hint = QLineEdit(data.get("hint", ""), placeholderText=tr("Что писать в это поле"))
         self.options = QLineEdit(", ".join(data.get("options", [])),
-                                 placeholderText="Варианты через запятую: крупный, мелкий")
+                                 placeholderText=tr("Варианты через запятую: крупный, мелкий"))
         box.addWidget(self.hint)
         box.addWidget(self.options)
         for widget in (self.name, self.hint, self.options):
@@ -139,7 +141,7 @@ class ConditionRow(QWidget):
         self.op = combo()
         self.value = QLineEdit(data.get("value", ""))
         remove = button("✕", "icon", lambda: self.removed.emit(self))
-        remove.setToolTip("Убрать условие")
+        remove.setToolTip(tr("Убрать условие"))
         line.addWidget(self.field, 3)
         line.addWidget(self.op, 3)
         line.addWidget(self.value, 2)
@@ -168,7 +170,7 @@ class ConditionRow(QWidget):
         self.op.blockSignals(True)
         self.op.clear()
         for key, text in OPERATORS[kind].items():
-            self.op.addItem(text, key)
+            self.op.addItem(tr(text), key)
         self.op.setCurrentIndex(max(0, self.op.findData(wanted)))
         self.op.blockSignals(False)
         self._op_changed()
@@ -176,9 +178,9 @@ class ConditionRow(QWidget):
     def _op_changed(self) -> None:
         op = self.op.currentData()
         self.value.setVisible(op in ("ge", "le", "in", "has"))
-        self.value.setPlaceholderText({"ge": "число", "le": "число",
-                                       "in": "варианты через запятую",
-                                       "has": "слово"}.get(op, ""))
+        self.value.setPlaceholderText({"ge": tr("число"), "le": tr("число"),
+                                       "in": tr("варианты через запятую"),
+                                       "has": tr("слово")}.get(op, ""))
         self.changed.emit()
 
     def value_dict(self) -> dict:
@@ -212,65 +214,70 @@ class BlockEditor(QWidget):
         box.setContentsMargins(32, 6, 22, 30)
         box.setSpacing(12)
         self.box = box
-        box.addLayout(row(button(" Все блоки", "link", self._leave, "back"), None))
+        box.addLayout(row(button(tr(" Все блоки"), "link", self._leave, "back"), None))
         self.step = label("", "step")
         box.addWidget(self.step)
-        self.warning = label(NO_FILTER, "warn", wrap=True)
+        self.warning = label(tr(NO_FILTER), "warn", wrap=True)
         box.addWidget(self.warning)
-        self.name = QLineEdit(placeholderText="Название блока")
+        self.name = QLineEdit(placeholderText=tr("Название блока"))
         self.name.setMaxLength(60)
         self.model = combo(18)
         for key, text in MODELS.items():
-            self.model.addItem(text, key)
-        box.addWidget(label("Название", "strong"))
+            self.model.addItem(tr(text), key)
+        box.addWidget(label(tr("Название"), "strong"))
         box.addWidget(self.name)
-        box.addWidget(label("Нейросеть", "strong"))
-        box.addLayout(row(self.model, None))
+        box.addWidget(label(tr("Нейросеть"), "strong"))
+        box.addWidget(self.model)
         self.cache = combo(18)
         for key, text in CACHE_MODES.items():
-            self.cache.addItem(text, key)
-        box.addWidget(label("Кэш", "strong"))
-        box.addLayout(row(self.cache, None))
-        box.addWidget(label("Нужен ли он, подскажет страница «Нужен ли кэш» в "
-                            "статистике: она считает по настоящим паузам между вызовами.",
+            self.cache.addItem(tr(text), key)
+        box.addWidget(label(tr("Кэш"), "strong"))
+        box.addWidget(self.cache)
+        box.addWidget(label(tr("Нужен ли он, подскажет страница «Нужен ли кэш» в "
+                               "статистике: она считает по настоящим паузам между вызовами."),
                             "faint", wrap=True))
-        box.addWidget(label("Задание для нейросети", "strong"))
+        box.addWidget(label(tr("Задание для нейросети"), "strong"))
         self.prompt = QPlainTextEdit()
         self.prompt.setMinimumHeight(220)
-        self.prompt.setPlaceholderText("Например: Это заказ на ремонт? Сообщение: {{текст}}")
+        self.prompt.setPlaceholderText(tr("Например: Это заказ на ремонт? Сообщение: {{текст}}"))
         box.addWidget(self.prompt)
-        box.addWidget(label("Вставить в задание (туда, где курсор):", "muted"))
+        box.addWidget(label(tr("Вставить в задание (туда, где курсор):"), "muted"))
         self.marks_holder = QWidget()
         self.marks = Flow(6)
         self.marks_holder.setLayout(self.marks)
         box.addWidget(self.marks_holder)
 
         self.use_fields = ToggleRow(
-            "Ответ по полям",
-            "Нейросеть не пишет текст, а заполняет поля. По ним блок отсеивает сообщения, "
-            "а следующие блоки и карточка могут их показать.")
+            tr("Ответ по полям"),
+            tr("Нейросеть не пишет текст, а заполняет поля. По ним блок отсеивает сообщения, "
+               "а следующие блоки и карточка могут их показать."))
         box.addWidget(self.use_fields)
         self.fields_box = QWidget()
         inner = QVBoxLayout(self.fields_box)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.setSpacing(10)
-        inner.addWidget(label("Поля ответа", "strong"))
+        inner.addWidget(label(tr("Поля ответа"), "strong"))
         self.field_list = QVBoxLayout()
         self.field_list.setSpacing(8)
         inner.addLayout(self.field_list)
-        inner.addLayout(row(button("+ Поле", "small", self._add_field), None))
+        inner.addLayout(row(button(tr("+ Поле"), "small", self._add_field), None))
         inner.addSpacing(6)
-        inner.addWidget(label("Пропускать дальше, только если", "strong"))
-        inner.addWidget(label("Все условия должны выполняться. Нет условий: блок пропускает всё.",
-                              "muted", wrap=True))
+        inner.addWidget(label(tr("Пропускать дальше, только если"), "strong"))
+        inner.addWidget(
+            label(
+                tr("Все условия должны выполняться. Нет условий: блок пропускает всё."),
+                "muted",
+                wrap=True,
+            )
+        )
         self.condition_list = QVBoxLayout()
         self.condition_list.setSpacing(8)
         inner.addLayout(self.condition_list)
-        self.add_condition = button("+ Условие", "small", self._add_condition)
+        self.add_condition = button(tr("+ Условие"), "small", self._add_condition)
         inner.addLayout(row(self.add_condition, None))
         box.addWidget(self.fields_box)
 
-        self.save_button = button("Сохранить", "main", self.save)
+        self.save_button = button(tr("Сохранить"), "main", self.save)
         self.note = label("", "good", wrap=True)
         box.addSpacing(8)
         box.addLayout(row(self.save_button, None))
@@ -283,12 +290,12 @@ class BlockEditor(QWidget):
         column = QVBoxLayout(side)
         column.setContentsMargins(0, 6, 24, 24)
         column.setSpacing(8)
-        column.addWidget(label("Что уйдёт нейросети", "strong"))
-        column.addWidget(label("Пример на выдуманном сообщении", "faint"))
+        column.addWidget(label(tr("Что уйдёт нейросети"), "strong"))
+        column.addWidget(label(tr("Пример на выдуманном сообщении"), "faint"))
         self.preview = QPlainTextEdit(readOnly=True)
         self.preview.setProperty("kind", "preview")
         column.addWidget(self.preview, 3)
-        column.addWidget(label("Ответ нейросети", "strong"))
+        column.addWidget(label(tr("Ответ нейросети"), "strong"))
         self.answer = QPlainTextEdit(readOnly=True)
         self.answer.setProperty("kind", "preview")
         column.addWidget(self.answer, 1)
@@ -305,7 +312,7 @@ class BlockEditor(QWidget):
     def edit(self, bot_id: str, blocks: list[dict], index: int) -> None:
         self.bot_id, self.blocks, self.index = bot_id, deepcopy(blocks), index
         block = self.blocks[index]
-        self.step.setText(f"БЛОК {index + 1} ИЗ {len(self.blocks)}")
+        self.step.setText(tr("БЛОК {} ИЗ {}", index + 1, len(self.blocks)))
         self.name.setText(block["name"])
         self.model.setCurrentIndex(max(0, self.model.findData(block["model"])))
         self.cache.setCurrentIndex(max(0, self.cache.findData(block.get("cache", "auto"))))
@@ -345,7 +352,7 @@ class BlockEditor(QWidget):
             self.save_button.setEnabled(True)
             self.blocks = chain
             restyle(self.note, "good")
-            self.note.setText("Сохранено. Работает со следующего сообщения.")
+            self.note.setText(tr("Сохранено. Работает со следующего сообщения."))
             self.saved.emit(chain)
             if then:
                 then()
@@ -407,9 +414,9 @@ class BlockEditor(QWidget):
     def _fields_switched(self, on: bool, quiet: bool = False) -> None:
         self.fields_box.setVisible(on)
         if on and not self.fields and not quiet:
-            self._add_field({"name": "подходит", "kind": "bool",
-                             "hint": "да, если сообщение подходит"})
-            self._add_condition({"field": "подходит", "op": "yes"})
+            self._add_field({"name": tr("подходит"), "kind": "bool",
+                             "hint": tr("да, если сообщение подходит")})
+            self._add_condition({"field": tr("подходит"), "op": "yes"})
         self._changed()
 
     def _changed(self) -> None:
@@ -425,9 +432,9 @@ class BlockEditor(QWidget):
     def _draw_marks(self) -> None:
         clear(self.marks)
         blocks = [Block.load(b) for b in self.blocks]
-        for mark in marks_before(blocks, self.index):
+        for mark in map(shown, marks_before(blocks, self.index)):
             chip = button(mark, "mark", lambda m=mark: self._insert(m))
-            chip.setToolTip(f"Вставить {{{{{mark}}}}}")
+            chip.setToolTip(tr("Вставить {{{{{}}}}}", mark))
             self.marks.addWidget(chip)
         self.marks_holder.updateGeometry()
 
@@ -445,23 +452,23 @@ class BlockEditor(QWidget):
             return
         block = blocks[self.index]
         values = sample_values(blocks, self.index)
-        self.preview.setPlainText(render(block.prompt, values) or "Задание пока пустое.")
+        self.preview.setPlainText(render(block.prompt, values) or tr("Задание пока пустое."))
         if block.use_fields and block.fields:
-            words = {"bool": "да или нет", "number": "число", "text": "текст",
-                     "other": "то, что вы описали"}
-            self.answer.setPlainText("Нейросеть заполнит поля:\n" + "\n".join(
+            words = {"bool": tr("да или нет"), "number": tr("число"), "text": tr("текст"),
+                     "other": tr("то, что вы описали")}
+            self.answer.setPlainText(tr("Нейросеть заполнит поля:\n") + "\n".join(
                 f"{f.name}: " + (" / ".join(f.options) if f.kind == "choice" and f.options
-                                 else words.get(f.kind, "текст")) for f in block.fields))
+                                 else words.get(f.kind, tr("текст"))) for f in block.fields))
         else:
-            self.answer.setPlainText("Обычный текст. Следующие блоки получат его "
-                                     f"как {{{{ответ блока {self.index + 1}}}}}.")
+            self.answer.setPlainText(tr("Обычный текст. Следующие блоки получат его как "
+                                        "{{{{{}}}}}.", shown(ANSWER.format(self.index + 1))))
 
 
 class BlocksPage(Page):
     """The chain: blocks one under another, each may stop the message."""
 
     def __init__(self, core):
-        super().__init__(core, "Нейросети", scroll=False)
+        super().__init__(core, tr("Нейросети"), scroll=False)
         self.bot_id = ""
         self.blocks: list[dict] = []
         self._deleted: tuple[int, dict] | None = None
@@ -470,15 +477,23 @@ class BlocksPage(Page):
         box = QVBoxLayout(overview)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
-        box.addWidget(label("Сообщение, которое прошло фильтры, идёт по блокам сверху вниз. "
-                            "Каждый блок спрашивает свою нейросеть и может остановить сообщение. "
-                            "Прошло все блоки: приходит карточка.", "muted", wrap=True))
+        box.addWidget(
+            label(
+                tr(
+                    "Сообщение, которое прошло фильтры, идёт по блокам сверху вниз. "
+                    "Каждый блок спрашивает свою нейросеть и может остановить сообщение. "
+                    "Прошло все блоки: приходит карточка."
+                ),
+                "muted",
+                wrap=True,
+            )
+        )
         self.undo_line = QWidget()
         undo = QHBoxLayout(self.undo_line)
         undo.setContentsMargins(0, 0, 0, 0)
         self.undo_text = label("", "muted")
         undo.addWidget(self.undo_text)
-        undo.addWidget(button("Вернуть", "link", self._undo))
+        undo.addWidget(button(tr("Вернуть"), "link", self._undo))
         undo.addStretch()
         self.undo_line.hide()
         box.addWidget(self.undo_line)
@@ -525,10 +540,10 @@ class BlocksPage(Page):
                 self.list.addWidget(arrow)
             self.list.addWidget(self._card(number, block, number == len(loaded) - 1))
         if not blocks:
-            self.list.addWidget(card(label("Блоков нет: карточка приходит на каждое сообщение, "
-                                           "которое прошло фильтры.", "muted", wrap=True)))
+            self.list.addWidget(card(label(tr("Блоков нет: карточка приходит на каждое сообщение, "
+                                              "которое прошло фильтры."), "muted", wrap=True)))
         self.list.addSpacing(8)
-        self.list.addLayout(row(button("+ Добавить блок", "main", self._add), None))
+        self.list.addLayout(row(button(tr("+ Добавить блок"), "main", self._add), None))
         self.list.addStretch()
 
     def _card(self, number: int, block: Block, last: bool) -> Clickable:
@@ -543,19 +558,19 @@ class BlocksPage(Page):
         texts.addWidget(label(short_model(block.model), "step"))
         kinds = {f.name: f.kind for f in block.fields}
         if block.use_fields and block.conditions:
-            rule = "Дальше, если: " + "; ".join(describe(c, kinds.get(c.field, "text"))
+            rule = tr("Дальше, если: ") + "; ".join(describe(c, kinds.get(c.field, "text"))
                                                 for c in block.conditions)
             texts.addWidget(label(rule, "muted", wrap=True))
         else:
-            texts.addWidget(label("Пропускает всё дальше" if not last else
-                                  "Ничего не отсеивает", "warn" if not last else "muted"))
+            texts.addWidget(label(tr("Пропускает всё дальше") if not last else
+                                  tr("Ничего не отсеивает"), "warn" if not last else "muted"))
         line.addLayout(texts, 1)
         up = button("↑", "icon", lambda n=number: self._move(n, -1))
         down = button("↓", "icon", lambda n=number: self._move(n, 1))
         remove = button("✕", "icon", lambda n=number: self._remove(n))
-        up.setToolTip("Выше")
-        down.setToolTip("Ниже")
-        remove.setToolTip("Удалить блок")
+        up.setToolTip(tr("Выше"))
+        down.setToolTip(tr("Ниже"))
+        remove.setToolTip(tr("Удалить блок"))
         up.setEnabled(number > 0)
         down.setEnabled(not last)
         for widget in (up, down, remove):
@@ -577,7 +592,9 @@ class BlocksPage(Page):
 
     def _add(self) -> None:
         number = len(self.blocks) + 1
-        new = Block(name=f"Блок {number}", prompt="Сообщение:\n{{текст}}").dump()
+        new = Block(
+            name=tr("Блок {}", number), prompt=translated(tr("Сообщение:\n{{текст}}"))
+        ).dump()
         blocks = self.blocks + [new]
         self._save(blocks, then=lambda: self.open_block(len(blocks) - 1))
 
@@ -589,7 +606,7 @@ class BlocksPage(Page):
     def _remove(self, number: int) -> None:
         blocks = list(self.blocks)
         self._deleted = (number, blocks.pop(number))
-        self.undo_text.setText(f"Блок «{self._deleted[1]['name']}» удалён.")
+        self.undo_text.setText(tr("Блок «{}» удалён.", self._deleted[1]['name']))
         self.undo_line.show()
         self._save(blocks)
 

@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -10,26 +10,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import icons, system, theme
+from parser_core.i18n import N_, language, tr
+
+from . import icons, motion, system, theme
 from .pages.bot import BotPage, NewBotPage
 from .pages.cache import CachePage
 from .pages.home import HomePage
 from .pages.settings import SettingsPage
 from .pages.stats import StatsPage
-from .widgets import Dot, button, label
+from .widgets import Dot, LanguageButton, button, label
 from .wizard import Wizard
 
-NAME = "Telegram парсер"
+NAME = N_("Telegram парсер")
 VERSION = "2.0"
 
 # status: (text at the top, colour); {account} is the reading account's name
 STATUSES = {
-    "working": ("Подключено: {account}", theme.GREEN),
-    "idle": ("Ни одна схема не работает", theme.FAINT),
-    "connecting": ("Подключаюсь к Telegram…", theme.YELLOW),
-    "offline": ("Нет связи с Telegram", theme.RED),
-    "login_lost": ("Вход в Telegram слетел: войдите заново", theme.RED),
-    "setup": ("Настройка не закончена", theme.YELLOW),
+    "working": (N_("Подключено: {account}"), theme.GREEN),
+    "idle": (N_("Ни одна схема не работает"), theme.FAINT),
+    "connecting": (N_("Подключаюсь к Telegram…"), theme.YELLOW),
+    "offline": (N_("Нет связи с Telegram"), theme.RED),
+    "login_lost": (N_("Вход в Telegram слетел: войдите заново"), theme.RED),
+    "setup": (N_("Настройка не закончена"), theme.YELLOW),
 }
 
 
@@ -41,14 +43,23 @@ class Window(QWidget):
         self.core = core
         self.setObjectName("window")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setWindowTitle(NAME)
+        self.setWindowTitle(tr(NAME))
         self.setWindowIcon(icons.app_icon())
         self.setMinimumSize(960, 600)
         self.status = "connecting"
         self.tray: QSystemTrayIcon | None = None
         self._told_about_tray = False
         self._awake = True
+        self.autostart = autostart
+        self.outer = QVBoxLayout(self)
+        self.outer.setContentsMargins(0, 0, 0, 0)
+        self._build()
+        core.event.connect(self._event)
+        self._fit_screen()
 
+    def _build(self) -> None:
+        """All the pages, in the chosen language."""
+        core, autostart = self.core, self.autostart
         self.home = HomePage(core)
         self.new_bot = NewBotPage(core)
         self.bot = BotPage(core)
@@ -73,9 +84,7 @@ class Window(QWidget):
         self.root = QStackedWidget()
         self.root.addWidget(self.main)
         self.root.addWidget(self.wizard)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.root)
+        self.outer.addWidget(self.root)
 
         self.home.open_bot.connect(lambda bot_id: self.open_bot(bot_id))
         self.home.add_bot.connect(lambda: self._go(self.new_bot))
@@ -89,8 +98,8 @@ class Window(QWidget):
         self.cache.open_prices.connect(lambda: self.open_settings("ai"))
         self.wizard.finished.connect(self._wizard_finished)
         self.settings.keep_awake.connect(self._set_awake)
-        core.event.connect(self._event)
-        self._fit_screen()
+        self.settings.animations.connect(self._set_animations)
+        self.wizard.language.chosen.connect(self.choose_language)
 
     def _header(self) -> QWidget:
         header = QWidget()
@@ -102,19 +111,24 @@ class Window(QWidget):
         brand = QLabel()
         brand.setPixmap(icons.pixmap("brand", 30, theme.BRONZE))
         line.addWidget(brand)
-        line.addWidget(label(NAME, "brand"))
+        line.addWidget(label(tr(NAME), "brand"))
         line.addStretch()
         self.dot = Dot(26)
         self.state = button("", "link", self._state_clicked)
-        self.state.setToolTip("Состояние подключения")
-        self.stats_button = button("Статистика", "link", lambda: self._go(self.stats))
-        self.stats_button.setToolTip("Расходы, модели, вызовы по времени и кэш")
+        self.state.setToolTip(tr("Состояние подключения"))
+        self.language = LanguageButton()
+        self.language.chosen.connect(self.choose_language)
+        self.stats_button = button(" " + tr("Статистика"), "link", lambda: self._go(self.stats),
+                                   "chart")
+        self.stats_button.setToolTip(tr("Расходы, модели, вызовы по времени и кэш"))
         self.gear = button("", "icon", self.open_settings, "settings")
         self.gear.setIconSize(QSize(24, 24))
-        self.gear.setToolTip("Общие настройки")
-        self.gear.setAccessibleName("Общие настройки")
+        self.gear.setToolTip(tr("Общие настройки"))
+        self.gear.setAccessibleName(tr("Общие настройки"))
+        line.addWidget(self.language)
+        line.addSpacing(8)
         line.addWidget(self.stats_button)
-        line.addSpacing(10)
+        line.addSpacing(8)
         line.addWidget(self.dot)
         line.addWidget(self.state)
         line.addWidget(self.gear)
@@ -137,19 +151,65 @@ class Window(QWidget):
                 self.bring()
 
         self.core.ask(self, "setup_state", done=decide)
-        self.core.ask(self, "settings", done=lambda data: self._set_awake(data["keep_awake"]))
+        self.core.ask(self, "settings", done=self._apply_settings)
         self._refresh_status()
+
+    def _apply_settings(self, data: dict) -> None:
+        self._set_awake(data["keep_awake"])
+        self._set_animations(data["animations"])
+
+    def _set_animations(self, on: bool) -> None:
+        motion.set_enabled(on)
+        self.home.backdrop.wake()
+
+    def changeEvent(self, event) -> None:
+        """Minimized or behind other windows: the background stands still."""
+        super().changeEvent(event)
+        if event.type() in (QEvent.ActivationChange, QEvent.WindowStateChange):
+            self.home.backdrop.wake()
 
     def _go(self, page: QWidget) -> None:
         self.root.setCurrentWidget(self.main)
-        before = self.stack.currentWidget()
-        if before is self.settings and page is not self.settings:
-            self.settings.on_hide()
-        if before is self.bot:
-            self.bot.leave()
-        self.stack.setCurrentWidget(page)
+        if page is not self.settings or self.stack.currentWidget() is not self.settings:
+            self._leave()
+        motion.turn_page(self.stack, page)
         if page is not self.bot:  # the bot's page waits to be told which bot
             page.on_show()
+
+    def _leave(self) -> None:
+        """The page being closed saves what was typed and stops what it was doing."""
+        page = self.stack.currentWidget()
+        if page is self.settings:
+            self.settings.on_hide()
+        elif page is self.bot:
+            self.bot.leave()
+
+    def choose_language(self, code: str) -> None:
+        if code != language():
+            self._leave()
+            self.core.ask(self, "set_language", code, done=lambda _: self._rebuild())
+
+    def _rebuild(self) -> None:
+        """The same place in the new language: the old pages are thrown away."""
+        in_wizard = self.root.currentWidget() is self.wizard
+        pages = ("home", "new_bot", "bot", "settings", "stats", "cache")
+        place = next(name for name in pages if self.stack.currentWidget() is getattr(self, name))
+        bot_id, section = self.bot.bot_id, self.bot.nav.checkedId()
+        old = self.root
+        self.outer.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        self._build()
+        self.setWindowTitle(tr(NAME))
+        self._fill_tray()
+        if in_wizard:
+            self.root.setCurrentWidget(self.wizard)
+            self.core.ask(self, "setup_state", done=self._open_wizard)
+        elif place == "bot":
+            self.open_bot(bot_id, max(0, section))
+        else:
+            self._go(getattr(self, place))
+        self._refresh_status()
 
     def open_home(self) -> None:
         self._go(self.home)
@@ -199,14 +259,14 @@ class Window(QWidget):
     def _show_status(self, data: dict) -> None:
         self.status = data["status"]
         text, color = STATUSES[self.status]
-        self.state.setText(text.format(account=data["account"] or "аккаунт Telegram"))
+        self.state.setText(tr(text).format(account=data["account"] or tr("аккаунт Telegram")))
         self.dot.set_color(theme.YELLOW if data["problem"] and color == theme.GREEN else color)
         self.problem.setText(data["problem"])
         self.problem.setVisible(bool(data["problem"]))
         self._apply_awake()
         if self.tray:
             self.tray.setIcon(icons.app_icon(theme.YELLOW if data["problem"] else color))
-            self.tray.setToolTip(f"{NAME}: {self.state.text().lower()}")
+            self.tray.setToolTip(f"{tr(NAME)}: {self.state.text().lower()}")
 
     def _set_awake(self, on: bool) -> None:
         self._awake = on
@@ -221,16 +281,21 @@ class Window(QWidget):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(icons.app_icon(theme.YELLOW), self)
-        self.tray.setToolTip(NAME)
-        menu = QMenu(self)
-        menu.addAction("Открыть", self.bring)
-        menu.addSeparator()
-        menu.addAction("Выйти", self.quit.emit)
-        self.tray.setContextMenu(menu)
+        self.tray_menu = QMenu(self)
+        self.tray.setContextMenu(self.tray_menu)
+        self._fill_tray()
         self.tray.activated.connect(
             lambda why: why != QSystemTrayIcon.Context and self.bring())
         self.tray.messageClicked.connect(self.bring)
         self.tray.show()
+
+    def _fill_tray(self) -> None:
+        if self.tray:
+            self.tray.setToolTip(tr(NAME))
+            self.tray_menu.clear()
+            self.tray_menu.addAction(tr("Открыть"), self.bring)
+            self.tray_menu.addSeparator()
+            self.tray_menu.addAction(tr("Выйти"), self.quit.emit)
 
     def bring(self) -> None:
         self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
@@ -253,5 +318,5 @@ class Window(QWidget):
         self.hide()
         if not self._told_about_tray:
             self._told_about_tray = True
-            self.tray.showMessage(NAME, "Программа продолжает работать. "
-                                        "Открыть её можно здесь, у часов.", icons.app_icon())
+            self.tray.showMessage(tr(NAME), tr("Программа продолжает работать. "
+                                           "Открыть её можно здесь, у часов."), icons.app_icon())

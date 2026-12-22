@@ -2,13 +2,16 @@
 from collections.abc import AsyncIterator
 
 from .bot import Bot, BotError
+from .i18n import tr
 
 
 async def bot_username(bot: Bot) -> str:
     try:
         return (await bot.call("getMe"))["username"]
     except BotError as e:
-        raise ValueError("Telegram не принял этот токен. Проверьте, что скопирован целиком.") from e
+        raise ValueError(
+            tr("Telegram не принял этот токен. Проверьте, что скопирован целиком.")
+        ) from e
 
 
 async def writers(bot: Bot) -> AsyncIterator[tuple[int, str, int | None, str]]:
@@ -32,12 +35,12 @@ async def writers(bot: Bot) -> AsyncIterator[tuple[int, str, int | None, str]]:
             topic = ""
             if thread:
                 created = (source.get("reply_to_message") or {}).get("forum_topic_created") or {}
-                topic = created.get("name") or "тема"
+                topic = created.get("name") or tr("тема")
             yield chat["id"], name, thread, topic
 
 
 async def greet(bot: Bot, chat_id: int, thread_id: int | None = None) -> None:
-    params = {"chat_id": chat_id, "text": "Готово. Сюда будут приходить заказы."}
+    params = {"chat_id": chat_id, "text": tr("Готово. Сюда будут приходить заказы.")}
     if thread_id:
         params["message_thread_id"] = thread_id
     await bot.call("sendMessage", params)

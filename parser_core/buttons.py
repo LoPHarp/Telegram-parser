@@ -3,10 +3,11 @@ import asyncio
 import logging
 
 from .bot import Bot, BotError, BotUnavailable
+from .i18n import N_, tr
 from .state import State
 
-KINDS = {"no": "не заказ", "ad": "реклама"}
-ANSWERS = {"no": "Отмечено: не заказ", "ad": "Отмечено: реклама"}
+KINDS = {"no": N_("не заказ"), "ad": N_("реклама")}
+ANSWERS = {"no": N_("Отмечено: не заказ"), "ad": N_("Отмечено: реклама")}
 log = logging.getLogger(__name__)
 
 
@@ -50,7 +51,9 @@ class Buttons:
                                "allowed_updates": ["callback_query"]}, timeout=timeout + 10)
         except BotError as e:
             if e.code == 409:
-                raise BotError("Этим ботом уже пользуется другая запущенная программа", 409) from e
+                raise BotError(
+                    tr("Этим ботом уже пользуется другая запущенная программа"), 409
+                ) from e
             raise
         for update in updates:
             await self.handle(update)
@@ -74,9 +77,9 @@ class Buttons:
                 self.state.block(card["author_id"], card["author_name"] or "")
             self.state.commit()
             self.on_mark(card, KINDS[kind])
-        text = ANSWERS.get(kind) if card else "Эта карточка уже не найдена"
+        text = tr(ANSWERS[kind]) if card else tr("Эта карточка уже не найдена")
         if card and blocked:
-            text += ". Автора больше не покажу"
+            text += tr(". Автора больше не покажу")
         try:
             await self.bot.call("answerCallbackQuery",
                                 {"callback_query_id": query["id"], "text": text})

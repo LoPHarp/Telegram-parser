@@ -5,6 +5,8 @@ BG = "#0d0d0e"
 SIDE = "#141415"
 CARD = "#18181a"
 RAISED = "#232326"
+HOVER = "#38383e"  # a button under the pointer
+WARM = "#2b241c"  # the same for a button without a background
 LINE = "#2c2c30"
 TEXT = "#f4f4f2"
 MUTED = "#a6a6a6"
@@ -54,7 +56,7 @@ QFrame#card[hover="true"]:hover {{ background: {RAISED}; }}
 QFrame#qr {{ background: white; border-radius: 12px; }}
 QPushButton {{ font-size: 18px; border-radius: 10px; padding: 11px 24px; border: none;
                background: {RAISED}; }}
-QPushButton:hover {{ background: #303034; }}
+QPushButton:hover {{ background: {HOVER}; }}
 QPushButton:pressed {{ background: {LINE}; }}
 QPushButton:focus {{ border: 2px solid {BRONZE}; padding: 9px 22px; }}
 QPushButton:disabled {{ color: {FAINT}; background: {CARD}; }}
@@ -67,8 +69,8 @@ QPushButton[kind="danger"] {{ background: transparent; color: {RED}; border: 1px
 QPushButton[kind="danger"]:hover {{ background: #2a1614; }}
 QPushButton[kind="danger"]:focus {{ border: 2px solid {RED}; padding: 9px 22px; }}
 QPushButton[kind="icon"] {{ background: transparent; padding: 8px; border-radius: 10px; }}
-QPushButton[kind="icon"]:hover {{ background: {RAISED}; }}
 QPushButton[kind="icon"]:focus {{ border: none; padding: 8px; background: {RAISED}; }}
+QPushButton[kind="icon"]:hover {{ background: {WARM}; }}
 QPushButton[kind="big"] {{ background: {BRONZE}; color: #0d0d0e; font-weight: 600; font-size: 23px;
                            padding: 16px 36px; }}
 QPushButton[kind="big"]:hover {{ background: {BRONZE_HOVER}; }}
@@ -77,17 +79,21 @@ QPushButton[kind="big"]:focus {{ border: 2px solid {TEXT}; padding: 14px 34px; }
 QPushButton[kind="small"] {{ font-size: 16px; padding: 8px 16px; }}
 QPushButton[kind="small"]:focus {{ border: 2px solid {BRONZE}; padding: 6px 14px; }}
 QPushButton[kind="link"] {{ background: transparent; color: {MUTED}; font-size: 17px;
-                            padding: 8px 4px; }}
-QPushButton[kind="link"]:hover {{ color: {TEXT}; }}
-QPushButton[kind="link"]:focus {{ border: none; color: {TEXT}; padding: 8px 4px; }}
+                            padding: 8px 10px; border-radius: 9px; }}
+QPushButton[kind="link"]:focus {{ border: none; color: {TEXT}; padding: 8px 10px; }}
+QPushButton[kind="link"]:hover {{ color: {BRONZE_HOVER}; background: {WARM}; }}
+QPushButton[back="true"], QPushButton[back="true"]:focus {{ padding: 8px 12px 8px 4px; }}
+QPushButton[kind="link"]:disabled {{ color: {FAINT}; background: transparent; }}
 QPushButton[kind="tab"] {{ background: transparent; font-size: 17px; padding: 9px 18px;
                            color: {MUTED}; }}
 QPushButton[kind="tab"]:checked {{ background: {RAISED}; color: {TEXT}; }}
-QPushButton[kind="tab"]:hover {{ color: {TEXT}; }}
+QPushButton[kind="tab"]:hover {{ color: {BRONZE_HOVER}; background: {WARM}; }}
+QPushButton[kind="tab"]:checked:hover {{ color: {TEXT}; background: {HOVER}; }}
 QPushButton[kind="tab"]:focus {{ border: none; padding: 9px 18px; }}
 QPushButton[kind="chip"] {{ font-size: 16px; padding: 7px 14px; border-radius: 16px; }}
 QPushButton[kind="chip"]:focus {{ border: none; padding: 7px 14px; }}
 QPushButton[kind="chip"]:checked {{ background: {BRONZE}; color: #0d0d0e; }}
+QPushButton[kind="chip"]:checked:hover {{ background: {BRONZE_HOVER}; }}
 QPushButton[kind="nav"] {{ background: transparent; text-align: left; font-size: 19px;
                            padding: 13px 18px; border-radius: 8px; }}
 QPushButton[kind="nav"]:hover {{ background: {RAISED}; }}
@@ -102,7 +108,7 @@ QLineEdit[kind="search"]:focus {{ border: 1px solid {BRONZE}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; }}
 QComboBox {{ background: {RAISED}; border: none; border-radius: 10px; padding: 11px 16px;
              font-size: 18px; }}
-QComboBox:hover {{ background: #303034; }}
+QComboBox:hover {{ background: {HOVER}; }}
 QComboBox:focus {{ border: 2px solid {BRONZE}; padding: 9px 14px; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {LINE}; padding: 4px;

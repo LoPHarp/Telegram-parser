@@ -4,6 +4,8 @@ from PySide6.QtCore import QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
+from parser_core.i18n import N_, tr
+
 from .widgets import button, label, restyle, row
 
 
@@ -20,8 +22,8 @@ def open_link(url: str) -> None:
 
 class Step(QWidget):
     done = Signal()
-    title = ""
-    text = ""
+    title = N_("")
+    text = N_("")
 
     def __init__(self, core):
         super().__init__()
@@ -45,19 +47,19 @@ class Step(QWidget):
 
 
 class ApiStep(Step):
-    title = "Данные для Telegram"
-    text = ("Их выдаёт сам Telegram, один раз. Откройте сайт, войдите по номеру телефона, "
-            "нажмите «API development tools» и скопируйте сюда два значения.")
+    title = N_("Данные для Telegram")
+    text = N_("Их выдаёт сам Telegram, один раз. Откройте сайт, войдите по номеру телефона, "
+              "нажмите «API development tools» и скопируйте сюда два значения.")
 
     def build(self) -> None:
         self.number = field("api_id", secret=True)
         self.hash = field("api_hash", secret=True)
         self.hash.returnPressed.connect(self.save)
-        self.box.addLayout(row(button("Открыть my.telegram.org", "", lambda: open_link(
+        self.box.addLayout(row(button(tr("Открыть my.telegram.org"), "", lambda: open_link(
             "https://my.telegram.org/apps")), None))
         self.box.addWidget(self.number)
         self.box.addWidget(self.hash)
-        self.box.addLayout(row(button("Дальше", "main", self.save), None))
+        self.box.addLayout(row(button(tr("Дальше"), "main", self.save), None))
 
     def save(self) -> None:
         self.core.ask(self, "set_api", self.number.text(), self.hash.text(),
@@ -103,18 +105,18 @@ class QrCode(QFrame):
 
 
 class LoginStep(Step):
-    title = "Вход в Telegram"
-    text = "Программа только читает чаты этого аккаунта. Она ничего не пишет от его имени."
+    title = N_("Вход в Telegram")
+    text = N_("Программа только читает чаты этого аккаунта. Она ничего не пишет от его имени.")
 
     def build(self) -> None:
         self.qr = QrCode()
         guide = QVBoxLayout()
         guide.setSpacing(10)
-        for text in ("1. Откройте Telegram на телефоне",
-                     "2. Настройки → Устройства → Подключить устройство",
-                     "3. Наведите камеру на этот код"):
+        for text in (tr("1. Откройте Telegram на телефоне"),
+                     tr("2. Настройки → Устройства → Подключить устройство"),
+                     tr("3. Наведите камеру на этот код")):
             guide.addWidget(label(text, "text", wrap=True))
-        self.wait = label("Код обновляется сам.", "muted", wrap=True)
+        self.wait = label(tr("Код обновляется сам."), "muted", wrap=True)
         guide.addSpacing(8)
         guide.addWidget(self.wait)
         guide.addStretch()
@@ -130,14 +132,16 @@ class LoginStep(Step):
         inside = QVBoxLayout(self.password_box)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.setSpacing(12)
-        inside.addWidget(label("У аккаунта есть облачный пароль. Введите его.", "text", wrap=True))
-        self.password = field("Пароль", secret=True)
+        inside.addWidget(
+            label(tr("У аккаунта есть облачный пароль. Введите его."), "text", wrap=True)
+        )
+        self.password = field(tr("Пароль"), secret=True)
         self.password.returnPressed.connect(self._send)
         inside.addWidget(self.password)
-        self.enter = button("Войти", "main", self._send)
+        self.enter = button(tr("Войти"), "main", self._send)
         inside.addLayout(row(self.enter, None))
         self.box.addWidget(self.password_box)
-        self.again = button("Попробовать ещё раз", "main", self.on_show)
+        self.again = button(tr("Попробовать ещё раз"), "main", self.on_show)
         self.box.addLayout(row(self.again, None))
         self._view("code")
 
@@ -149,7 +153,7 @@ class LoginStep(Step):
     def on_show(self) -> None:
         self.error.clear()
         self.qr.hide_code()
-        self.wait.setText("Готовлю код…")
+        self.wait.setText(tr("Готовлю код…"))
         self._view("code")
         self.core.ask(self, "start_login", failed=self._failed)
 
@@ -172,11 +176,11 @@ class LoginStep(Step):
     def on_event(self, kind: str, data) -> None:
         if kind == "qr":
             self.qr.show_url(data)
-            self.wait.setText("Код обновляется сам.")
+            self.wait.setText(tr("Код обновляется сам."))
         elif kind == "password":
             self._view("password")
             self.enter.setEnabled(True)
-            self.error.setText("Пароль не подошёл, попробуйте ещё раз." if data else "")
+            self.error.setText(tr("Пароль не подошёл, попробуйте ещё раз.") if data else "")
             self.password.setFocus()
         elif kind == "login_failed":
             self._failed(data)
@@ -185,9 +189,9 @@ class LoginStep(Step):
 
 
 class BotStep(Step):
-    title = "Куда присылать заказы"
-    text = ("Заказы присылает бот Telegram. Создайте его у @BotFather командой /newbot "
-            "и скопируйте сюда токен, который он пришлёт.")
+    title = N_("Куда присылать заказы")
+    text = N_("Заказы присылает бот Telegram. Создайте его у @BotFather командой /newbot "
+              "и скопируйте сюда токен, который он пришлёт.")
     bot_id = ""  # which of our bots is being connected
 
     def build(self) -> None:
@@ -195,12 +199,12 @@ class BotStep(Step):
         inside = QVBoxLayout(self.token_box)
         inside.setContentsMargins(0, 0, 0, 0)
         inside.setSpacing(14)
-        inside.addLayout(row(button("Открыть BotFather", "", lambda: open_link(
+        inside.addLayout(row(button(tr("Открыть BotFather"), "", lambda: open_link(
             "https://t.me/BotFather")), None))
-        self.token = field("Токен бота", secret=True)
+        self.token = field(tr("Токен бота"), secret=True)
         self.token.returnPressed.connect(self._check)
         inside.addWidget(self.token)
-        self.next = button("Дальше", "main", self._check)
+        self.next = button(tr("Дальше"), "main", self._check)
         inside.addLayout(row(self.next, None))
         self.box.addWidget(self.token_box)
 
@@ -210,13 +214,13 @@ class BotStep(Step):
         waiting.setSpacing(14)
         self.guide = label("", "text", wrap=True)
         waiting.addWidget(self.guide)
-        self.open_button = button("Открыть бота", "main", lambda: open_link(
+        self.open_button = button(tr("Открыть бота"), "main", lambda: open_link(
             f"https://t.me/{self._username}"))
         waiting.addLayout(row(self.open_button, None))
         self.found = label("", "strong", wrap=True)
         waiting.addWidget(self.found)
-        self.yes = button("Да, слать сюда", "main", self._choose)
-        self.no = button("Нет, в другой чат", "", self._other)
+        self.yes = button(tr("Да, слать сюда"), "main", self._choose)
+        self.no = button(tr("Нет, в другой чат"), "", self._other)
         waiting.addLayout(row(self.yes, self.no, None))
         self.box.addWidget(self.wait_box)
         self._username, self._chat, self._refused = "", None, set()
@@ -254,9 +258,9 @@ class BotStep(Step):
         self.token.clear()
         self._username, self._refused = username, set()
         self.guide.setText(
-            f"Бот найден: @{username}. Откройте его и нажмите «Старт». Если заказы нужны в общей "
-            "группе, добавьте бота в неё и напишите ему там (в группе с темами: в нужной теме), "
-            "например «@" f"{username} привет».")
+            tr("Бот найден: @{}. Откройте его и нажмите «Старт». Если заказы нужны в общей "
+               "группе, добавьте бота в неё и напишите ему там (в группе с темами: в нужной "
+               "теме), например «@{} привет».", username, username))
         self.token_box.hide()
         self.wait_box.show()
         self._other()
@@ -266,7 +270,7 @@ class BotStep(Step):
             self._refused.add(self._chat)
         self._chat = None
         self.open_button.show()
-        self.found.setText("Жду сообщение боту…")
+        self.found.setText(tr("Жду сообщение боту…"))
         restyle(self.found, "muted")
         self.yes.hide()
         self.no.hide()
@@ -276,8 +280,8 @@ class BotStep(Step):
         if kind == "bot_chat" and not self._chat and place not in self._refused:
             self._chat = place
             self.open_button.hide()
-            where = f"«{data[1]}», тема «{data[3]}»" if data[2] else f"«{data[1]}»"
-            self.found.setText(f"Боту написали из {where}. Слать заказы сюда?")
+            where = tr("«{}», тема «{}»", data[1], data[3]) if data[2] else f"«{data[1]}»"
+            self.found.setText(tr("Боту написали из {}. Слать заказы сюда?", where))
             restyle(self.found, "strong")
             self.yes.setEnabled(True)
             self.yes.show()
@@ -291,17 +295,17 @@ class BotStep(Step):
 
 
 class KeyStep(Step):
-    title = "Ключ Anthropic"
-    text = ("По нему программа читает смысл сообщений и отличает заказы от болтовни. "
-            "Ключ создаётся на сайте Anthropic, там же пополняется счёт.")
+    title = N_("Ключ Anthropic")
+    text = N_("По нему программа читает смысл сообщений и отличает заказы от болтовни. "
+              "Ключ создаётся на сайте Anthropic, там же пополняется счёт.")
 
     def build(self) -> None:
-        self.box.addLayout(row(button("Открыть сайт Anthropic", "", lambda: open_link(
+        self.box.addLayout(row(button(tr("Открыть сайт Anthropic"), "", lambda: open_link(
             "https://console.anthropic.com/settings/keys")), None))
-        self.key = field("Ключ", secret=True)
+        self.key = field(tr("Ключ"), secret=True)
         self.key.returnPressed.connect(self.save)
         self.box.addWidget(self.key)
-        self.next = button("Проверить и сохранить", "main", self.save)
+        self.next = button(tr("Проверить и сохранить"), "main", self.save)
         self.box.addLayout(row(self.next, None))
 
     def save(self) -> None:

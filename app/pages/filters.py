@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parser_core.i18n import tr
+
 from ..widgets import Flow, Page, ToggleRow, button, clear, label, plural, row
 
 
@@ -26,7 +28,7 @@ class WordList(QWidget):
         self.field = QLineEdit(placeholderText=example)
         self.field.setMaxLength(60)
         self.field.returnPressed.connect(self.add)
-        box.addLayout(row(self.field, button("Добавить", "main", self.add)))
+        box.addLayout(row(self.field, button(tr("Добавить"), "main", self.add)))
         self.note = label("", "muted", wrap=True)
         box.addWidget(self.note)
         self.holder = QWidget()
@@ -38,8 +40,8 @@ class WordList(QWidget):
         if words != self.words or not self.note.text():
             self.words = list(words)
             self._draw()
-            self.note.setText("Нажмите на слово, чтобы убрать его." if words
-                              else "Список пока пуст.")
+            self.note.setText(tr("Нажмите на слово, чтобы убрать его.") if words
+                              else tr("Список пока пуст."))
 
     def add(self) -> None:
         word = " ".join(self.field.text().lower().split())
@@ -47,19 +49,20 @@ class WordList(QWidget):
             return
         self.field.clear()
         if word in self.words:
-            self.note.setText(f"«{word}» уже есть в списке.")
+            self.note.setText(tr("«{}» уже есть в списке.", word))
             return
         self.words = [word, *self.words]
-        self._changed(f"Добавлено: «{word}».")
+        self._changed(tr("Добавлено: «{}».", word))
 
     def remove(self, word: str) -> None:
         self.words = [w for w in self.words if w != word]
-        self._changed(f"Убрано: «{word}».")
+        self._changed(tr("Убрано: «{}».", word))
 
     def _changed(self, text: str) -> None:
         self._draw()
         number = len(self.words)
-        self.note.setText(f"{text} В списке {number} {plural(number, 'запись', 'записи', 'записей')}.")
+        self.note.setText(tr("{} В списке {} {}.", text, number,
+                             plural(number, 'запись', 'записи', 'записей')))
         self.core.ask(self, "update_bot", self.bot_id, {self.setting: list(self.words)},
                       failed=self.note.setText)
 
@@ -67,7 +70,7 @@ class WordList(QWidget):
         clear(self.flow)
         for word in self.words:
             chip = button(f"{word}  ✕", "chip", lambda w=word: self.remove(w))
-            chip.setToolTip("Убрать")
+            chip.setToolTip(tr("Убрать"))
             self.flow.addWidget(chip)
         self.holder.updateGeometry()
 
@@ -76,52 +79,57 @@ class FiltersPage(Page):
     """Checks that cost nothing and run before the AI."""
 
     def __init__(self, core):
-        super().__init__(core, "Фильтры")
+        super().__init__(core, tr("Фильтры"))
         self.bot_id = ""
-        self.box.addWidget(label("Бесплатные проверки до нейросетей. Выключенная проверка "
-                                 "пропускает всё дальше.", "muted", wrap=True))
-        self.bots = ToggleRow("Сообщения ботов",
-                              "Пропускать то, что пишут боты. Карточки самой программы "
-                              "не читаются никогда, даже если это выключить: круга не будет.")
+        self.box.addWidget(label(tr("Бесплатные проверки до нейросетей. Выключенная проверка "
+                                    "пропускает всё дальше."), "muted", wrap=True))
+        self.bots = ToggleRow(tr("Сообщения ботов"),
+                              tr("Пропускать то, что пишут боты. Карточки самой программы "
+                                 "не читаются никогда, даже если это выключить: круга не будет."))
         self.bots.changed.connect(lambda on: self._save(bot_check=on))
-        self.short = ToggleRow("Короткие сообщения",
-                               "Пропускать сообщения, в которых меньше букв, чем здесь:")
+        self.short = ToggleRow(tr("Короткие сообщения"),
+                               tr("Пропускать сообщения, в которых меньше букв, чем здесь:"))
         self.short.changed.connect(lambda on: self._save(short_check=on))
-        self.length = QSpinBox(minimum=1, maximum=500, suffix=" симв.")
+        self.length = QSpinBox(minimum=1, maximum=500, suffix=tr(" симв."))
         self.length.setFixedWidth(150)
         self._length_timer = QTimer(self, singleShot=True, interval=600)
         self._length_timer.timeout.connect(lambda: self._save(min_length=self.length.value()))
         self.length.valueChanged.connect(lambda _: self._length_timer.start())
         self.short.layout().itemAt(0).layout().addLayout(row(self.length, None))
-        self.duplicates = ToggleRow("Дубли", "Один и тот же текст из разных чатов присылать "
-                                             "один раз за сутки.")
+        self.duplicates = ToggleRow(tr("Дубли"), tr("Один и тот же текст из разных чатов присылать "
+                                                "один раз за сутки."))
         self.duplicates.changed.connect(lambda on: self._save(duplicate_check=on))
-        self.ads = ToggleRow("Реклама", "Пропускать сообщения, похожие на рекламу: «предлагаем», "
-                                        "«скидки», много ссылок и телефонов.")
+        self.ads = ToggleRow(
+            tr("Реклама"),
+            tr(
+                "Пропускать сообщения, похожие на рекламу: «предлагаем», "
+                "«скидки», много ссылок и телефонов."
+            ),
+        )
         self.ads.changed.connect(lambda on: self._save(ad_check=on))
         for part in (self.bots, self.short, self.duplicates, self.ads):
             self.box.addWidget(part)
 
         self.box.addSpacing(10)
-        self.box.addWidget(label("Слова", "section"))
+        self.box.addWidget(label(tr("Слова"), "section"))
         self.switch = ToggleRow(
-            "Включить фильтр по словам",
-            "Тогда программа проверяет только сообщения, где есть слово из списка. "
-            "Остальные пропускает, даже если это заказ.")
+            tr("Включить фильтр по словам"),
+            tr("Тогда программа проверяет только сообщения, где есть слово из списка. "
+               "Остальные пропускает, даже если это заказ."))
         self.switch.changed.connect(self._switched)
         self.hint = label("", "muted", wrap=True)
-        self.search = WordList(core, "keywords", "Новое слово или его начало, например: плитк")
+        self.search = WordList(core, "keywords", tr("Новое слово или его начало, например: плитк"))
         self.ignore = WordList(core, "stop_words",
-                               "Слово или словосочетание, например: ищу работу")
+                               tr("Слово или словосочетание, например: ищу работу"))
         self.stack = QStackedWidget()
         self.group = QButtonGroup(self)
         self.tabs = []
         for number, (name, parts) in enumerate((
-                ("Искать", (self.switch, self.hint, self.search)),
-                ("Игнорировать", (label(
-                    "Если в сообщении есть что-то из этого списка, программа сразу его "
-                    "пропускает. Можно писать начало слова: «уборк» найдёт и «уборка», "
-                    "и «уборку». Осторожно: так можно потерять заказ.", "muted", wrap=True),
+                (tr("Искать"), (self.switch, self.hint, self.search)),
+                (tr("Игнорировать"), (label(
+                    tr("Если в сообщении есть что-то из этого списка, программа сразу его "
+                       "пропускает. Можно писать начало слова: «уборк» найдёт и «уборка», "
+                       "и «уборку». Осторожно: так можно потерять заказ."), "muted", wrap=True),
                     self.ignore)))):
             tab = button(name, "tab", lambda n=number: self.open(n))
             tab.setCheckable(True)
@@ -168,8 +176,8 @@ class FiltersPage(Page):
         self.core.ask(self, "update_bot", self.bot_id, values)
 
     def _state(self, on: bool) -> None:
-        self.hint.setText("Фильтр включён." if on else
-                          "Сейчас фильтр выключен: проверяются все сообщения.")
+        self.hint.setText(tr("Фильтр включён.") if on else
+                          tr("Сейчас фильтр выключен: проверяются все сообщения."))
 
     def _switched(self, on: bool) -> None:
         self._state(on)

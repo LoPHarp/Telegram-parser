@@ -3,11 +3,16 @@ import time
 from datetime import datetime, timedelta
 
 from .ai import DEFAULT_PRICES, MIN_CACHE_TOKENS, prices_for
+from .i18n import N_, tr
 
 CHARS_PER_TOKEN = 2.5  # Russian text: about two and a half letters per token
 FIVE_MINUTES, HOUR = 300, 3600
 MOST_DAYS = 31  # a longer time is shown by weeks
-GAPS = (("short", "меньше 5 минут"), ("middle", "от 5 минут до часа"), ("long", "больше часа"))
+GAPS = (
+    ("short", N_("меньше 5 минут")),
+    ("middle", N_("от 5 минут до часа")),
+    ("long", N_("больше часа")),
+)
 MODEL_NAMES = {"claude-haiku-5-5": "Haiku", "claude-sonnet-5-5": "Sonnet",
                "claude-opus-5-5": "Opus"}
 
@@ -174,11 +179,11 @@ def cache_costs(times: list[int], tokens: float, price: dict) -> dict[str, float
     return result
 
 
-RULE = ("Правило простыми словами: если модель вызывается чаще, чем раз в 5 минут, "
-        "выгоден кэш на 5 минут. Если паузы от 5 минут до часа, но вызовов больше 2-3 в час, "
-        "выгоден кэш на час. Если вызовы редкие, кэш не нужен: запись в кэш дороже обычного "
-        "запроса, и окупается только когда из кэша потом читают.")
-MODE_NAMES = {"none": "без кэша", "5m": "кэш на 5 минут", "1h": "кэш на 1 час"}
+RULE = N_("Правило простыми словами: если модель вызывается чаще, чем раз в 5 минут, "
+          "выгоден кэш на 5 минут. Если паузы от 5 минут до часа, но вызовов больше 2-3 в час, "
+          "выгоден кэш на час. Если вызовы редкие, кэш не нужен: запись в кэш дороже обычного "
+          "запроса, и окупается только когда из кэша потом читают.")
+MODE_NAMES = {"none": N_("без кэша"), "5m": N_("кэш на 5 минут"), "1h": N_("кэш на 1 час")}
 
 
 def cache_advice(rows, now: float, prices: dict | None = None) -> dict:
@@ -192,20 +197,20 @@ def cache_advice(rows, now: float, prices: dict | None = None) -> dict:
     best = "none" if too_short or not times else min(costs, key=costs.get)
     saving = costs["none"] - costs[best]
     if not times:
-        why = "Вызовов пока не было, советовать не из чего."
+        why = tr("Вызовов пока не было, советовать не из чего.")
     elif too_short:
-        why = (f"Начало запроса, которое повторяется, примерно {round(tokens)} токенов, а кэш "
-               f"работает только от {MIN_CACHE_TOKENS}. Кэш здесь ничего не даст.")
+        why = (tr("Начало запроса, которое повторяется, примерно {} токенов, а кэш работает "
+                  "только от {}. Кэш здесь ничего не даст.", round(tokens), MIN_CACHE_TOKENS))
     elif best == "none":
-        why = "Паузы между вызовами длинные: кэш успевает пропасть, запись в него не окупается."
+        why = tr("Паузы между вызовами длинные: кэш успевает пропасть, запись в него не окупается.")
     else:
-        why = (f"С ним эта часть запросов стоила бы ${costs[best]:.4f} вместо "
-               f"${costs['none']:.4f}: экономия ${saving:.4f}, около ${saving / days * 30:.2f} "
-               "в месяц.")
+        why = (tr("С ним эта часть запросов стоила бы ${:.4f} вместо ${:.4f}: экономия ${:.4f}, "
+                  "около ${:.2f} в месяц.", costs[best], costs['none'], saving,
+                  saving / days * 30))
     current = {r["ttl"] for r in rows[-20:]} if rows else set()
     return {"model": rows[0]["model"] if rows else "", "calls": len(times),
             "per_hour": per_hour(times, now), "gaps": gaps(times), "tokens": round(tokens),
-            "costs": costs, "best": best, "best_name": MODE_NAMES[best], "saving": saving,
+            "costs": costs, "best": best, "best_name": tr(MODE_NAMES[best]), "saving": saving,
             "month_saving": saving / days * 30, "why": why,
             "current": current.pop() if len(current) == 1 else "mixed" if current else ""}
 
@@ -213,10 +218,10 @@ def cache_advice(rows, now: float, prices: dict | None = None) -> dict:
 # --- rechecks after edits ---
 
 CASES = {
-    "a": "Haiku отсеяла, спросили заново с Haiku",
-    "b": "Haiku пропустила, Sonnet отсеяла, спросили заново только Sonnet",
-    "c": "Был заказ, Sonnet спросили заново, чтобы обновить карточку",
-    "free": "Отсеяли бесплатные фильтры, проверили всё заново",
+    "a": N_("Haiku отсеяла, спросили заново с Haiku"),
+    "b": N_("Haiku пропустила, Sonnet отсеяла, спросили заново только Sonnet"),
+    "c": N_("Был заказ, Sonnet спросили заново, чтобы обновить карточку"),
+    "free": N_("Отсеяли бесплатные фильтры, проверили всё заново"),
 }
 
 
@@ -231,7 +236,7 @@ def _case(change) -> str:
 def rechecks(changes, calls) -> dict:
     """What edits, continuations and deletions cost and what they gave."""
     result = {"edited": 0, "glued": 0, "deleted": 0, "became_orders": 0, "lost_orders": 0,
-              "wasted": 0, "cases": {key: {"name": name, "count": 0, "orders": 0}
+              "wasted": 0, "cases": {key: {"name": tr(name), "count": 0, "orders": 0}
                                      for key, name in CASES.items()}}
     for c in changes:
         if c["kind"] == "delete":

@@ -4,9 +4,11 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
+from parser_core.i18n import N_, tr
+
 from ..widgets import Elided, Page, button, clear, label, plural, restyle, row, scrolled, spaced
 
-KINDS = (("all", "Все"), ("orders", "Заказы"), ("dropped", "Отсеянные"))
+KINDS = (("all", N_("Все")), ("orders", N_("Заказы")), ("dropped", N_("Отсеянные")))
 
 
 def how_many(kind: str, number: int) -> str:
@@ -14,8 +16,9 @@ def how_many(kind: str, number: int) -> str:
     if kind == "orders":
         return f"{spaced(number)} {plural(number, 'заказ', 'заказа', 'заказов')}"
     if kind == "dropped":
-        return f"{spaced(number)} отсеяно"
-    return f"{spaced(number)} {plural(number, 'сообщение', 'сообщения', 'сообщений')} всего"
+        return tr("{} отсеяно", spaced(number))
+    return tr("{} {} всего", spaced(number),
+              plural(number, 'сообщение', 'сообщения', 'сообщений'))
 
 
 class Entry(QFrame):
@@ -31,20 +34,20 @@ class Entry(QFrame):
         when = time.strftime("%H:%M" if today else "%d.%m, %H:%M", moment)
         who = " · ".join(filter(None, (when, data["author"], data["chat"])))
         box.addWidget(Elided(who, "muted", 1))
-        self.short = Elided(data["text"] or "Без текста", "text", 2)
+        self.short = Elided(data["text"] or tr("Без текста"), "text", 2)
         self.full = label(data["text"], "text", wrap=True)
         self.full.hide()
         box.addWidget(self.short)
         box.addWidget(self.full)
         self.reason = label(data["reason"], "good" if data["sent"] else "faint", wrap=True)
-        self.more = button("Показать целиком", "link", self._toggle)
+        self.more = button(tr("Показать целиком"), "link", self._toggle)
         self.more.setVisible("\n" in data["text"])
         self.short.cut_changed.connect(self._cut)
         line = QHBoxLayout()
         line.addWidget(self.reason, 1)
         line.addWidget(self.more)
         if data["can_correct"]:
-            self.fix = button("Это был заказ", "small", self._correct)
+            self.fix = button(tr("Это был заказ"), "small", self._correct)
             line.addWidget(self.fix)
         box.addLayout(line)
 
@@ -56,7 +59,7 @@ class Entry(QFrame):
         opened = self.full.isHidden()
         self.full.setVisible(opened)
         self.short.setVisible(not opened)
-        self.more.setText("Свернуть" if opened else "Показать целиком")
+        self.more.setText(tr("Свернуть") if opened else tr("Показать целиком"))
 
     def _correct(self) -> None:
         self.fix.setEnabled(False)
@@ -65,8 +68,8 @@ class Entry(QFrame):
 
     def _corrected(self, sent: bool) -> None:
         self.fix.hide()
-        self.reason.setText("Вы отметили: это был заказ. " + (
-            "Карточка в Telegram." if sent else "Карточка придёт, когда появится связь."))
+        self.reason.setText(tr("Вы отметили: это был заказ. ") + (
+            tr("Карточка в Telegram.") if sent else tr("Карточка придёт, когда появится связь.")))
         restyle(self.reason, "good")
         self.page.count()
 
@@ -78,26 +81,26 @@ class Entry(QFrame):
 
 class JournalPage(Page):
     def __init__(self, core):
-        super().__init__(core, "Журнал", scroll=False)
+        super().__init__(core, tr("Журнал"), scroll=False)
         self.bot_id = ""
         self.kind, self.last = "all", None
         self.counts: dict[str, int] = {}
         self.total = label("", "muted")
         self.total.setContentsMargins(12, 0, 0, 0)
-        self.total.setToolTip("Сколько сообщений схема разобрала за всё время")
+        self.total.setToolTip(tr("Сколько сообщений схема разобрала за всё время"))
         self._count_soon = QTimer(self, singleShot=True, interval=500)
         self._count_soon.timeout.connect(self.count)
         self.group = QButtonGroup(self)
         self.tabs = {}
         for kind, name in KINDS:
-            tab = button(name, "tab", lambda k=kind: self.open(k))
+            tab = button(tr(name), "tab", lambda k=kind: self.open(k))
             tab.setCheckable(True)
             self.group.addButton(tab)
             self.tabs[kind] = tab
         self.tabs["all"].setChecked(True)
-        self.fresh = button("Показать новые", "link", self.reload)
+        self.fresh = button(tr("Показать новые"), "link", self.reload)
         self.fresh.hide()
-        self.files = button("Файлы журнала", "small", self._open_files)
+        self.files = button(tr("Файлы журнала"), "small", self._open_files)
         self.box.addLayout(row(*self.tabs.values(), self.total, None, self.fresh, self.files,
                                spacing=6))
         self.problem = label("", "error", wrap=True)
@@ -111,7 +114,7 @@ class JournalPage(Page):
         self.list.setSpacing(10)
         self.area = scrolled(inner)
         self.box.addWidget(self.area, 1)
-        self.more = button("Показать ещё", "", self._load_more)
+        self.more = button(tr("Показать ещё"), "", self._load_more)
 
     def open(self, kind: str) -> None:
         self.kind = kind
@@ -168,7 +171,7 @@ class JournalPage(Page):
         clear(self.list)
         self.list.addWidget(self.more)
         self.list.addStretch()
-        self.empty.setText("" if rows else "Здесь пока пусто.")
+        self.empty.setText("" if rows else tr("Здесь пока пусто."))
         self.empty.setVisible(not rows)
         self.area.verticalScrollBar().setValue(0)
         self._add(rows)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .blocks import Block, default_blocks
 from .cards import CardSettings
+from .i18n import LANGUAGES, system_language, tr
 from .lists import AD_PATTERNS, KEYWORDS
 
 KEYRING_SERVICE = "TelegramParser"
@@ -25,7 +26,7 @@ class BotConfig:
     """One bot: its own chats, filters, AI chain, card destination and journal."""
 
     id: str = field(default_factory=new_bot_id)
-    name: str = "Новый бот"
+    name: str = field(default_factory=lambda: tr("Новый бот"))
     active: bool = True
     chats: list[int] = field(default_factory=list)  # chats this bot listens to
     # chat (marked id as text) -> topics to listen to; a chat that is not here: all topics
@@ -98,7 +99,9 @@ class Config:
     splice_quiet_seconds: int = 25
     api_id: int | None = None  # from my.telegram.org
     api_hash: str = ""
+    language: str = ""  # en, ru, uk or el; empty: not chosen yet, see saved_language
     keep_awake: bool = True  # do not let the computer fall asleep
+    animations: bool = True  # the moving background and other quiet movement in the window
     # USD per million tokens by model: see ai.DEFAULT_PRICES; empty means those
     model_prices: dict[str, dict[str, float]] = field(default_factory=dict)
     account_name: str = ""  # the reading account, shown at the top of the window
@@ -113,6 +116,17 @@ class Config:
     def first_bot(self) -> BotConfig:
         """For the terminal tools, which work with one bot."""
         return self.bots[0] if self.bots else BotConfig()
+
+
+def saved_language(path: Path | str) -> str:
+    """The chosen language. A new program speaks the computer's language; a config from the
+    time before the choice is Russian, as the program was then."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return system_language()
+    code = data.get("language", "") if isinstance(data, dict) else ""
+    return code if code in LANGUAGES else "ru"
 
 
 def load_config(path: Path | str = "config.json") -> Config:

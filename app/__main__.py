@@ -10,6 +10,8 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from parser_core.account import LOCK_PORT
+from parser_core.config import saved_language, update_config
+from parser_core.i18n import language, set_language, tr
 from parser_core.paths import NAME, data_dir, prepare
 
 from . import icons, system, theme
@@ -60,23 +62,28 @@ def main() -> int:
     theme.apply(app)
     if wake_running_copy():
         return 0
+    folder = data_dir()
+    set_language(saved_language(folder / "config.json"))
     lock = take_lock()
     if lock is None:
-        QMessageBox.warning(None, "Telegram парсер", "Программа уже запущена в терминале. "
-                                                     "Сначала остановите её там.")
+        QMessageBox.warning(None, tr("Telegram парсер"), tr("Программа уже запущена в терминале. "
+                                                        "Сначала остановите её там."))
         return 1
 
-    folder = data_dir()
     frozen = getattr(sys, "frozen", False)
     prepare(folder, None if frozen else Path(__file__).resolve().parent.parent)
     set_up_log(folder)
+    config = folder / "config.json"
+    set_language(saved_language(config))
+    if not config.exists():
+        update_config(config, language=language())  # so the next start speaks the same
 
     from parser_core.engine import Engine
 
     from .core import Core
     from .window import Window
 
-    core = Core(lambda emit: Engine(folder / "config.json", folder / "state.db", emit))
+    core = Core(lambda emit: Engine(config, folder / "state.db", emit))
     window = Window(core, system.Autostart())
     window.add_tray()
 

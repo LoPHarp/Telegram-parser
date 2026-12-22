@@ -35,6 +35,10 @@ def make(qt):
         window.show()
         window.begin()
         wait(200)
+        for _ in range(50):  # a busy computer needs longer
+            if window.home._shown is not None or window.root.currentWidget() is window.wizard:
+                break
+            wait(100)
         return window, engines[0]
 
     yield build

@@ -14,6 +14,7 @@ from telethon.errors import (
 )
 
 from .config import Config, get_session, set_session, update_config
+from .i18n import tr
 from .telegram import make_client
 
 LOCK_PORT = 47631
@@ -26,16 +27,18 @@ def single_instance():
         try:
             lock.bind(("127.0.0.1", LOCK_PORT))
         except OSError:
-            raise ValueError("Программа уже запущена в другом окне. Сначала остановите её.") from None
+            raise ValueError(
+                tr("Программа уже запущена в другом окне. Сначала остановите её.")
+            ) from None
         yield
 
 
 def check_api(api_id: str, api_hash: str) -> tuple[int, str]:
     api_id, api_hash = api_id.strip(), api_hash.strip()
     if not api_id.isdigit():
-        raise ValueError("api_id должен быть числом")
+        raise ValueError(tr("api_id должен быть числом"))
     if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
-        raise ValueError("api_hash должен состоять из 32 букв и цифр, проверьте копирование")
+        raise ValueError(tr("api_hash должен состоять из 32 букв и цифр, проверьте копирование"))
     return int(api_id), api_hash
 
 
@@ -65,7 +68,7 @@ async def qr_login(client, show_qr, ask_password) -> None:
     try:
         qr = await client.qr_login()
     except ApiIdInvalidError:
-        raise ValueError("Telegram не принял api_id и api_hash. Введите их ещё раз.") from None
+        raise ValueError(tr("Telegram не принял api_id и api_hash. Введите их ещё раз.")) from None
     while True:
         show_qr(qr.url)
         try:

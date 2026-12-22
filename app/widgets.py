@@ -2,10 +2,10 @@
 import time
 
 from PySide6.QtCore import (
-    QEvent,
-    QObject,
     Property,
     QEasingCurve,
+    QEvent,
+    QObject,
     QPoint,
     QPropertyAnimation,
     QRect,
@@ -24,14 +24,18 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
-from . import icons, theme
+from parser_core.i18n import LANGUAGES, language, plural, tr
+
+from . import icons, motion, theme
 
 
 def label(text: str = "", kind: str = "text", wrap: bool = False) -> QLabel:
@@ -42,21 +46,55 @@ def label(text: str = "", kind: str = "text", wrap: bool = False) -> QLabel:
     return result
 
 
+class Lit(QPushButton):
+    """Lights up as soon as the pointer is over it."""
+
+    def initStyleOption(self, option) -> None:
+        # Qt lights a button only after the second move of the mouse over it
+        super().initStyleOption(option)
+        if self.isEnabled() and self.underMouse():
+            option.state |= QStyle.State_MouseOver
+
+
+class Button(Lit):
+    """The icon turns bronze under the pointer, together with the words."""
+
+    WARM = ("link", "icon")  # the kinds without a background of their own
+
+    def __init__(self, text: str, kind: str = "", icon: str = "", size: int = 20):
+        super().__init__(text)
+        self.setProperty("kind", kind)
+        self.setCursor(Qt.PointingHandCursor)
+        self._icon, self._size = icon, size
+        self.setProperty("back", icon == "back")
+        if icon:
+            self.setIconSize(QSize(size, size))
+            self._tint(theme.TEXT)
+
+    def _tint(self, color: str) -> None:
+        if self._icon:
+            self.setIcon(icons.icon(self._icon, color, self._size))
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        if self.isEnabled() and self.property("kind") in self.WARM:
+            self._tint(theme.BRONZE_HOVER)
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._tint(theme.TEXT)
+
+
 def button(text: str, kind: str = "", on_click=None, icon: str = "") -> QPushButton:
-    result = QPushButton(text)
-    result.setProperty("kind", kind)
-    result.setCursor(Qt.PointingHandCursor)
-    if icon:
-        size = 26 if kind == "big" else 20
-        result.setIcon(icons.icon(icon, theme.TEXT, size))
-        result.setIconSize(QSize(size, size))
+    result = Button(text, kind, icon, 26 if kind == "big" else 20)
     if on_click:
         result.clicked.connect(lambda: on_click())
     return result
 
 
-def restyle(widget: QWidget, kind: str) -> None:
-    widget.setProperty("kind", kind)
+def restyle(widget: QWidget, kind: str = "") -> None:
+    if kind:
+        widget.setProperty("kind", kind)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
 
@@ -174,7 +212,7 @@ class Elided(QLabel):
             self.cut_changed.emit(self.cut)
 
 
-class NavButton(QPushButton):
+class NavButton(Lit):
     """A menu item; the chosen one has a bronze strip on the left."""
 
     def __init__(self, text: str, icon: str):
@@ -255,6 +293,9 @@ class Toggle(QAbstractButton):
 
     def _slide(self, on: bool) -> None:
         self._animation.stop()
+        if not motion.enabled():
+            self.set_quietly(on)
+            return
         self._animation.setStartValue(self._place)
         self._animation.setEndValue(float(on))
         self._animation.start()
@@ -284,9 +325,9 @@ class Toggle(QAbstractButton):
         painter.drawRoundedRect(self.rect(), 16, 16)
         painter.setBrush(QColor(theme.TEXT if self.isEnabled() else theme.FAINT))
         painter.drawEllipse(round(4 + 26 * self._place), 4, 24, 24)
-        if self.hasFocus():
+        if self.hasFocus() or self.underMouse() and self.isEnabled():
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QColor(theme.TEXT))
+            painter.setPen(QColor(theme.TEXT if self.hasFocus() else theme.BRONZE_HOVER))
             painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 15, 15)
 
 
@@ -311,6 +352,13 @@ class ToggleRow(QFrame):
         self.toggle = Toggle(on, title)
         self.toggle.toggled.connect(self.changed.emit)
         line.addWidget(self.toggle)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        works = self.toggle.isEnabled()
+        self.setCursor(Qt.PointingHandCursor if works else Qt.ArrowCursor)
+        self.setProperty("hover", works)
+        restyle(self)
 
     def mouseReleaseEvent(self, event) -> None:
         if self.toggle.isEnabled() and self.rect().contains(event.position().toPoint()):
@@ -338,6 +386,24 @@ class Clickable(QFrame):
             self.clicked.emit()
         else:
             super().keyPressEvent(event)
+
+
+class LanguageButton(Button):
+    """The language's short name; a click opens the list of languages."""
+
+    chosen = Signal(str)
+
+    def __init__(self):
+        super().__init__(f" {language().upper()}", "link", "globe")
+        self.setToolTip(tr("Язык программы"))
+        self.setAccessibleName(tr("Язык программы"))
+        self.list = QMenu(self)
+        for code, name in LANGUAGES.items():
+            action = self.list.addAction(name, lambda c=code: self.chosen.emit(c))
+            action.setCheckable(True)
+            action.setChecked(code == language())
+        self.clicked.connect(
+            lambda: self.list.popup(self.mapToGlobal(self.rect().bottomLeft())))
 
 
 class Flow(QLayout):
@@ -387,23 +453,16 @@ class Flow(QLayout):
         return y + height - rect.y()
 
 
-def plural(number: int, one: str, few: str, many: str) -> str:
-    tail, two = number % 10, number % 100
-    if tail == 1 and two != 11:
-        return one
-    return few if 2 <= tail <= 4 and not 12 <= two <= 14 else many
-
-
 def ago(moment: float, now: float | None = None) -> str:
     minutes = max(0, int(((now or time.time()) - moment) // 60))
     if minutes < 1:
-        return "только что"
+        return tr("только что")
     if minutes < 60:
-        return f"{minutes} {plural(minutes, 'минуту', 'минуты', 'минут')} назад"
+        return tr("{} {} назад", minutes, plural(minutes, 'минуту', 'минуты', 'минут'))
     hours = minutes // 60
     if hours < 24:
-        return f"{hours} {plural(hours, 'час', 'часа', 'часов')} назад"
-    return time.strftime("%d.%m в %H:%M", time.localtime(moment))
+        return tr("{} {} назад", hours, plural(hours, 'час', 'часа', 'часов'))
+    return time.strftime(tr("%d.%m в %H:%M"), time.localtime(moment))
 
 
 def spaced(number: int) -> str:

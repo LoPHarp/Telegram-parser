@@ -1,5 +1,6 @@
 """Free funnel stages, cheapest first. A stage returns a reason code to drop."""
 from .config import BotConfig
+from .i18n import tr
 from .models import Group
 from .state import State
 from .text import count_links, count_phones, normalize, stem_pattern, text_hash
@@ -61,9 +62,9 @@ class Filters:
         if self.ads and (found := self.ads.search(normalize(text))):
             return found.group(0)
         if count_links(text) >= self.config.max_links:
-            return "много ссылок"
+            return tr("много ссылок")
         if count_phones(text) >= self.config.max_phones:
-            return "много телефонов"
+            return tr("много телефонов")
         return ""
 
     def has_keywords(self, text: str) -> bool:

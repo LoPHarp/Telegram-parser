@@ -1,22 +1,22 @@
-"""The window with made-up data: python -m app.demo [folder for pictures].
+"""The window with made-up data: python -m app.demo [folder for pictures] [language].
 
 Nothing here touches Telegram, the bot, the AI or the saved settings.
 """
 import asyncio
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
-
-from dataclasses import asdict
 
 from parser_core.ai import Call
 from parser_core.blocks import default_blocks
 from parser_core.cards import CardSettings
 from parser_core.config import Config
 from parser_core.engine import Engine, UserError
+from parser_core.i18n import set_language, tr
 from parser_core.lists import KEYWORDS
 from parser_core.models import Group, Message
 from parser_core.state import State
@@ -29,56 +29,125 @@ from .window import Window
 def _row(number, minutes, author, chat, text, title="", reason="", sent=False):
     return {"id": number, "date": int(time.time()) - minutes * 60, "author": author,
             "chat": chat, "text": text, "title": title, "sent": sent, "can_correct": not sent,
-            "reason": reason or "Заказ, прислан вам"}
+            "reason": reason or tr("Заказ, прислан вам")}
 
 
 def _bot(bot_id, name, chats, sent, active=True, has_bot=True, read=0):
-    return {"id": bot_id, "name": name, "active": active, "chat_ids": set(chats), "sent": sent,
-            "read": read,
-            "has_bot": has_bot, "destination": "@demo_orders_bot, чат «Заказы»" if has_bot else "",
-            "bot_check": True, "topics": {}, "catch_up": True, "catch_up_hours": 24, "short_check": True,
-            "min_length": 10, "duplicate_check": True, "ad_check": True,
-            "keywords_enabled": False, "keywords": KEYWORDS[:60],
-            "stop_words": ["ищу работу", "маникюр", "няня", "аренда авто"],
-            "card": asdict(CardSettings()),
-            "watch_changes": True, "recheck_changes": False, "splice_max_seconds": 300,
-            "splice_max_messages": 5,
-            "blocks": [b.dump() for b in default_blocks(
-                "Берём любой ремонт, стройку и монтаж: электрика, сантехника, плитка, двери, "
-                "мебель.\nНе берём: уборку и перевозки.")]}
+    return {
+        "id": bot_id,
+        "name": name,
+        "active": active,
+        "chat_ids": set(chats),
+        "sent": sent,
+        "read": read,
+        "has_bot": has_bot,
+        "destination": tr("@demo_orders_bot, чат «Заказы»") if has_bot else "",
+        "bot_check": True,
+        "topics": {},
+        "catch_up": True,
+        "catch_up_hours": 24,
+        "short_check": True,
+        "min_length": 10,
+        "duplicate_check": True,
+        "ad_check": True,
+        "keywords_enabled": False,
+        "keywords": KEYWORDS[:60],
+        "stop_words": [tr("ищу работу"), tr("маникюр"), tr("няня"), tr("аренда авто")],
+        "card": asdict(CardSettings()),
+        "watch_changes": True,
+        "recheck_changes": False,
+        "splice_max_seconds": 300,
+        "splice_max_messages": 5,
+        "blocks": [
+            b.dump()
+            for b in default_blocks(
+                tr(
+                    "Берём любой ремонт, стройку и монтаж: электрика, сантехника, плитка, двери, "
+                    "мебель.\nНе берём: уборку и перевозки."
+                )
+            )
+        ],
+    }
 
 
 class DemoEngine:
     def __init__(self, emit, ready: bool = True):
         self.emit, self.ready = emit, ready
         self.status, self.problem = "working", ""
-        self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
-                       "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
-        self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128, read=48_312),
-                     _bot("b", "Крупные объекты", {0, 4}, 1_204, read=1_204_517),
-                     _bot("c", "Мелкий ремонт", {2, 3}, 0, active=False),
-                     _bot("d", "Новая схема", set(), 0, has_bot=False)]
+        self.values = {
+            "keep_awake": True,
+            "animations": True,
+            "account": tr("Бригада"),
+            "has_key": True,
+            "blacklist": [("user1", tr("Мастер на час 24/7")), ("user2", tr("Ремонт Люкс"))],
+        }
+        self.bots = [_bot("a", tr("Заказы"), {0, 1, 2, 7}, 128, read=48_312),
+                     _bot("b", tr("Крупные объекты"), {0, 4}, 1_204, read=1_204_517),
+                     _bot("c", tr("Мелкий ремонт"), {2, 3}, 0, active=False),
+                     _bot("d", tr("Новая схема"), set(), 0, has_bot=False)]
         self.rows = [
-            _row(9, 12, "Анна К.", "Ремонт и стройка", "Нужна бригада для полного ремонта трешки, "
-                 "материалы закуплены", "Ремонт квартиры под ключ", sent=True),
-            _row(8, 25, "Олег", "Соседи", "Всем доброе утро! Подскажите, где поменять деньги?",
-                 reason="Человек не ищет исполнителя"),
-            _row(7, 41, "Игорь", "Работа и услуги", "Разводка проводки с нуля в двухэтажном "
-                 "коттедже", "Нужен электрик в новый дом", sent=True),
-            _row(6, 55, "Мастер на час", "Работа и услуги", "Предлагаем все виды ремонта. Скидки! "
-                 "Выезд бесплатный. Работаем без выходных по всему городу, опыт больше десяти "
-                 "лет, есть отзывы и фотографии работ. Пишите в любое время, ответим сразу же и "
-                 "рассчитаем стоимость вашего ремонта за пять минут.", reason="Похоже на рекламу"),
-            _row(5, 130, "Мария", "Соседи", "Замена двух старых смесителей на новые, работа на "
-                 "час-два", "Заменить смесители в ванной", sent=True),
-            _row(4, 150, "Елена", "Мамы района", "Ищу няню на вечер пятницы",
-                 reason="Не подходит бригаде"),
+            _row(
+                9,
+                12,
+                tr("Анна К."),
+                tr("Ремонт и стройка"),
+                tr("Нужна бригада для полного ремонта трешки, материалы закуплены"),
+                tr("Ремонт квартиры под ключ"),
+                sent=True,
+            ),
+            _row(
+                8,
+                25,
+                tr("Олег"),
+                tr("Соседи"),
+                tr("Всем доброе утро! Подскажите, где поменять деньги?"),
+                reason=tr("Человек не ищет исполнителя"),
+            ),
+            _row(
+                7,
+                41,
+                tr("Игорь"),
+                tr("Работа и услуги"),
+                tr("Разводка проводки с нуля в двухэтажном коттедже"),
+                tr("Нужен электрик в новый дом"),
+                sent=True,
+            ),
+            _row(
+                6,
+                55,
+                tr("Мастер на час"),
+                tr("Работа и услуги"),
+                tr(
+                    "Предлагаем все виды ремонта. Скидки! "
+                    "Выезд бесплатный. Работаем без выходных по всему городу, опыт больше десяти "
+                    "лет, есть отзывы и фотографии работ. Пишите в любое время, ответим сразу же и "
+                    "рассчитаем стоимость вашего ремонта за пять минут."
+                ),
+                reason=tr("Похоже на рекламу"),
+            ),
+            _row(
+                5,
+                130,
+                tr("Мария"),
+                tr("Соседи"),
+                tr("Замена двух старых смесителей на новые, работа на час-два"),
+                tr("Заменить смесители в ванной"),
+                sent=True,
+            ),
+            _row(
+                4,
+                150,
+                tr("Елена"),
+                tr("Мамы района"),
+                tr("Ищу няню на вечер пятницы"),
+                reason=tr("Не подходит бригаде"),
+            ),
         ]
         self.list = [{"id": n, "title": t, "channel": c} for n, (t, c) in enumerate((
-            ("Ремонт и стройка", False), ("Работа и услуги", False), ("Соседи", False),
-            ("Мамы района", False), ("Новости города", True), ("Барахолка", False),
-            ("Земляки", False), ("Бригада", False)))]
-        self.forum_topics = [(1, "General"), (7, "Заказы"), (9, "Тесты")]
+            (tr("Ремонт и стройка"), False), (tr("Работа и услуги"), False), (tr("Соседи"), False),
+            (tr("Мамы района"), False), (tr("Новости города"), True), (tr("Барахолка"), False),
+            (tr("Земляки"), False), (tr("Бригада"), False)))]
+        self.forum_topics = [(1, "General"), (7, tr("Заказы")), (9, tr("Тесты"))]
         self.config = Config()
         self.state = _made_up_calls()
 
@@ -86,7 +155,7 @@ class DemoEngine:
         for bot in self.bots:
             if bot["id"] == bot_id:
                 return bot
-        raise UserError("Этой схемы уже нет.")
+        raise UserError(tr("Этой схемы уже нет."))
 
     async def open(self): ...
 
@@ -100,7 +169,7 @@ class DemoEngine:
         try:
             clean = {k: float(str(v).replace(",", ".")) for k, v in values.items()}
         except ValueError:
-            raise UserError("Нужно число, например 0.10.") from None
+            raise UserError(tr("Нужно число, например 0.10.")) from None
         self.config.model_prices[model] = self.config.model_prices.get(model, {}) | clean
 
     async def set_cache(self, model, mode):
@@ -111,8 +180,8 @@ class DemoEngine:
     async def home(self):
         bots = []
         for b in self.bots:
-            problem = ("Бот не подключён" if not b["has_bot"] else
-                       "Не выбраны чаты" if not b["chat_ids"] else "")
+            problem = (tr("Бот не подключён") if not b["has_bot"] else
+                       tr("Не выбраны чаты") if not b["chat_ids"] else "")
             bots.append({"id": b["id"], "name": b["name"], "active": b["active"],
                          "chats": len(b["chat_ids"]), "sent": b["sent"], "read": b["read"], "problem": problem,
                          "working": b["active"] and not problem and self.status == "working"})
@@ -126,7 +195,7 @@ class DemoEngine:
     async def add_bot(self, name):
         name = " ".join(name.split())
         if not name:
-            raise UserError("Напишите название схемы.")
+            raise UserError(tr("Напишите название схемы."))
         self.bots.append(_bot(f"n{len(self.bots)}", name, set(), 0, has_bot=False))
         self.emit("bots")
         return self.bots[-1]["id"]
@@ -134,7 +203,7 @@ class DemoEngine:
     async def set_blocks(self, bot_id, blocks):
         for number, block in enumerate(blocks, 1):
             if not block["prompt"].strip():
-                raise UserError(f"Блок {number}: напишите задание для нейросети.")
+                raise UserError(tr("Блок {}: напишите задание для нейросети.", number))
         self._find(bot_id)["blocks"] = blocks
         self.emit("bots")
 
@@ -154,19 +223,19 @@ class DemoEngine:
 
     async def set_card(self, bot_id, values):
         if "template" in values and not values["template"].strip():
-            raise UserError("Напишите, что будет в карточке.")
+            raise UserError(tr("Напишите, что будет в карточке."))
         self._find(bot_id)["card"].update(values)
 
     async def update_bot(self, bot_id, values):
         if "name" in values and not values["name"].strip():
-            raise UserError("Название не может быть пустым.")
+            raise UserError(tr("Название не может быть пустым."))
         self._find(bot_id).update(values)
         self.emit("bots")
 
     async def destinations(self, bot_id):
         if self._find(bot_id)["has_bot"]:
             return []
-        return [{"id": b["id"], "text": f"{b['destination']} (как в «{b['name']}»)"}
+        return [{"id": b["id"], "text": tr("{} (как в «{}»)", b['destination'], b['name'])}
                 for b in self.bots if b["has_bot"]][:1]
 
     async def use_destination(self, bot_id, from_id):
@@ -189,13 +258,17 @@ class DemoEngine:
         return True
 
     async def export_now(self):
-        raise UserError("Это выдуманные данные, файлов у них нет.")
+        raise UserError(tr("Это выдуманные данные, файлов у них нет."))
 
     async def setup_state(self):
         return dict.fromkeys(("api", "login", "key", "bot"), self.ready)
 
     async def settings(self):
         return self.values
+
+    async def set_language(self, code):
+        set_language(code)
+        self.values["language"] = code
 
     async def update(self, values):
         self.values.update(values)
@@ -233,12 +306,12 @@ class DemoEngine:
 
     async def check_bot(self, bot_id, token):
         asyncio.get_running_loop().call_later(
-            0.2, lambda: self.emit("bot_chat", (1, "Бригада", 7, "Заказы")))
+            0.2, lambda: self.emit("bot_chat", (1, tr("Бригада"), 7, tr("Заказы"))))
         return "demo_orders_bot"
 
     async def choose_bot_chat(self, chat, thread=None):
         for bot in self.bots:
-            bot.update(has_bot=True, destination="@demo_orders_bot, чат «Заказы»")
+            bot.update(has_bot=True, destination=tr("@demo_orders_bot, чат «Заказы»"))
         self.emit("bots")
 
     async def cancel_setup(self): ...
@@ -247,7 +320,7 @@ class DemoEngine:
 
 
 def _made_up_entry(state: State, ts: int, order: bool) -> int:
-    message = Message(1, "Ремонт", ts, ts, "user1", "Анна", "Нужен мастер")
+    message = Message(1, tr("Ремонт"), ts, ts, "user1", tr("Анна"), tr("Нужен мастер"))
     state.log(Group([message]), "ad_pattern", bot_id="a")  # one more, stopped for free
     return state.log(Group([message]), "sent" if order and ts % 3 == 0 else "ai_dropped",
                      bot_id="a")
@@ -306,7 +379,7 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
     window.open_home()
     window._refresh_status()
     shot("01-home")
-    engine.problem = "На счёте Anthropic закончились деньги. Заказы подождут пополнения."
+    engine.problem = tr("На счёте Anthropic закончились деньги. Заказы подождут пополнения.")
     window._refresh_status()
     shot("02-home-problem")
     engine.problem = ""
@@ -348,6 +421,11 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
         if name == "bot":
             step.connect_bot("1:demo")
         shot(f"{19 + number}-wizard-{name}")
+    window._go(window.stats)
+    wait(700)
+    shot("27-statistics")
+    window._go(window.cache)
+    shot("28-cache")
     window.resize(960, 600)
     window.open_home()
     shot("25-home-small")
@@ -356,6 +434,8 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
 def main() -> int:
     app = QApplication(sys.argv[:1])
     theme.apply(app)
+    if len(sys.argv) > 2:
+        set_language(sys.argv[2])
     engines = []
     core = Core(lambda emit: engines.append(DemoEngine(emit)) or engines[0])
     window = Window(core, NoAutostart())

@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from parser_core.i18n import tr
+
 from ..chat_list import ChatList
 from ..setup_steps import BotStep
 from ..widgets import NavButton, Page, ToggleRow, button, label, plural, restyle, row, spaced
@@ -22,9 +24,9 @@ from .journal import JournalPage
 
 class ChatsPage(Page):
     def __init__(self, core):
-        super().__init__(core, "Каналы", scroll=False)
+        super().__init__(core, tr("Каналы"), scroll=False)
         self.bot_id = ""
-        self.box.addWidget(label("Включите чаты и каналы, которые слушает эта схема.", "muted"))
+        self.box.addWidget(label(tr("Включите чаты и каналы, которые слушает эта схема."), "muted"))
         self.list = ChatList(core)
         self.box.addWidget(self.list, 1)
 
@@ -38,32 +40,32 @@ class BotSettingsPage(Page):
     renamed = Signal(str)
 
     def __init__(self, core):
-        super().__init__(core, "Настройки схемы")
+        super().__init__(core, tr("Настройки схемы"))
         self.bot_id = ""
-        self.name = QLineEdit(placeholderText="Название схемы")
+        self.name = QLineEdit(placeholderText=tr("Название схемы"))
         self.name.setMaxLength(60)
         self.name.returnPressed.connect(self._rename)
         self.name_note = label("", "good")
-        self.box.addWidget(label("Название", "strong"))
-        self.box.addLayout(row(self.name, button("Сохранить", "", self._rename)))
+        self.box.addWidget(label(tr("Название"), "strong"))
+        self.box.addLayout(row(self.name, button(tr("Сохранить"), "", self._rename)))
         self.box.addWidget(self.name_note)
 
-        self.active = ToggleRow("Схема включена", "Выключенная схема не получает сообщений "
-                                                  "и не тратит деньги на нейросети.")
+        self.active = ToggleRow(tr("Схема включена"), tr("Выключенная схема не получает сообщений "
+                                                     "и не тратит деньги на нейросети."))
         self.active.changed.connect(lambda on: self._save(active=on))
         self.box.addWidget(self.active)
 
         self.box.addSpacing(8)
-        self.box.addWidget(label("Куда присылать заказы", "section"))
+        self.box.addWidget(label(tr("Куда присылать заказы"), "section"))
         self.destination = label("", "text", wrap=True)
         self.box.addWidget(self.destination)
         self.step = BotStep(core)
         self.step.done.connect(self._connected)
         self.step.hide()
-        self.connect_button = button("Подключить бота", "main", lambda: self.start_connecting())
-        self.other_chat = button("Выбрать другой чат", "", self._other_chat)
+        self.connect_button = button(tr("Подключить бота"), "main", lambda: self.start_connecting())
+        self.other_chat = button(tr("Выбрать другой чат"), "", self._other_chat)
         self.shared = QComboBox()
-        self.shared.setAccessibleName("Бот из другой схемы")
+        self.shared.setAccessibleName(tr("Бот из другой схемы"))
         self.shared.setCursor(Qt.PointingHandCursor)
         self.shared.setMinimumWidth(280)
         self.shared.activated.connect(self._use_shared)
@@ -74,78 +76,80 @@ class BotSettingsPage(Page):
         self.box.addWidget(self.step)
 
         self.box.addSpacing(8)
-        self.box.addWidget(label("Пропущенные сообщения", "section"))
+        self.box.addWidget(label(tr("Пропущенные сообщения"), "section"))
         self.missed = ToggleRow(
-            "Разбирать пропущенное",
-            "Если компьютер был выключен, схема проверит то, что пришло без неё.")
+            tr("Разбирать пропущенное"),
+            tr("Если компьютер был выключен, схема проверит то, что пришло без неё."))
         self.missed.changed.connect(self._missed_switched)
         self.box.addWidget(self.missed)
-        self.hours = QSpinBox(minimum=1, maximum=168, suffix=" ч")
+        self.hours = QSpinBox(minimum=1, maximum=168, suffix=tr(" ч"))
         self.hours.setFixedWidth(120)
         self._hours_timer = QTimer(self, singleShot=True, interval=600)
         self._hours_timer.timeout.connect(lambda: self._save(catch_up_hours=self.hours.value()))
         self.hours.valueChanged.connect(lambda _: self._hours_timer.start())
-        self.box.addLayout(row(label("За сколько последних часов", "text"), self.hours, None))
-        self.box.addWidget(label("Заказы старше обычно уже кто-то забрал.", "muted"))
+        self.box.addLayout(row(label(tr("За сколько последних часов"), "text"), self.hours, None))
+        self.box.addWidget(label(tr("Заказы старше обычно уже кто-то забрал."), "muted"))
 
         self.box.addSpacing(8)
-        self.box.addWidget(label("Правки и дописанные сообщения", "section"))
+        self.box.addWidget(label(tr("Правки и дописанные сообщения"), "section"))
         self.watch = ToggleRow(
-            "Следить за правками и удалениями",
-            "Если автор исправит заказ, карточка обновится. Если удалит, карточка получит "
-            "красную пометку.")
+            tr("Следить за правками и удалениями"),
+            tr("Если автор исправит заказ, карточка обновится. Если удалит, карточка получит "
+               "красную пометку."))
         self.watch.changed.connect(lambda on: self._save(watch_changes=on))
         self.box.addWidget(self.watch)
         self.again = ToggleRow(
-            "Проверять изменённые сообщения повторно",
-            "Выключено: нейросеть смотрит каждое сообщение один раз, правки попадают в карточку "
-            "бесплатно. Включено: после каждой правки или дописанного сообщения нейросеть "
-            "спрашивают заново, и каждый раз это стоит денег.")
+            tr("Проверять изменённые сообщения повторно"),
+            tr("Выключено: нейросеть смотрит каждое сообщение один раз, правки попадают в карточку "
+               "бесплатно. Включено: после каждой правки или дописанного сообщения нейросеть "
+               "спрашивают заново, и каждый раз это стоит денег."))
         self.again.changed.connect(lambda on: self._save(recheck_changes=on))
         self.box.addWidget(self.again)
-        self.minutes = QSpinBox(minimum=1, maximum=60, suffix=" мин")
+        self.minutes = QSpinBox(minimum=1, maximum=60, suffix=tr(" мин"))
         self.minutes.setFixedWidth(120)
-        self.count = QSpinBox(minimum=1, maximum=20, suffix=" сообщ.")
+        self.count = QSpinBox(minimum=1, maximum=20, suffix=tr(" сообщ."))
         self.count.setFixedWidth(120)
         self._more_bot = ""  # whose numbers wait to be saved: the page may show another by then
         self._more_timer = QTimer(self, singleShot=True, interval=600)
         self._more_timer.timeout.connect(self._save_more)
         for field in (self.minutes, self.count):
             field.valueChanged.connect(self._more_changed)
-        self.box.addLayout(row(label("Дописанное считать продолжением в течение", "text"),
+        self.box.addLayout(row(label(tr("Дописанное считать продолжением в течение"), "text"),
                                self.minutes, None))
-        self.box.addLayout(row(label("Сообщений автора в одной карточке не больше", "text"),
+        self.box.addLayout(row(label(tr("Сообщений автора в одной карточке не больше"), "text"),
                                self.count, None))
         self.box.addWidget(label(
-            "Время идёт от первого сообщения автора. Ждать программа не будет: заказ приходит "
-            "сразу, а дописанное добавляется в его карточку. Если сообщений больше, в конце "
-            "карточки будет «…».", "muted", wrap=True))
+            tr("Время идёт от первого сообщения автора. Ждать программа не будет: заказ приходит "
+               "сразу, а дописанное добавляется в его карточку. Если сообщений больше, в конце "
+               "карточки будет «…»."), "muted", wrap=True))
 
         self.box.addSpacing(8)
-        self.box.addWidget(label("Перепроверить сообщения", "section"))
+        self.box.addWidget(label(tr("Перепроверить сообщения"), "section"))
         self.box.addWidget(label(
-            "Прогнать через эту схему сообщения из её чатов за последние дни. Пригодится, если "
-            "поменяли нейросети или подключили к боту новых людей. Уже присланные карточки не "
-            "повторятся.", "muted", wrap=True))
-        self.days = QSpinBox(minimum=1, maximum=14, suffix=" дн.")
+            tr("Прогнать через эту схему сообщения из её чатов за последние дни. Пригодится, если "
+               "поменяли нейросети или подключили к боту новых людей. Уже присланные карточки не "
+               "повторятся."), "muted", wrap=True))
+        self.days = QSpinBox(minimum=1, maximum=14, suffix=tr(" дн."))
         self.days.setValue(7)
         self.days.setFixedWidth(120)
-        self.find_button = button("Найти сообщения", "", self._find)
-        self.box.addLayout(row(label("За последние", "text"), self.days, self.find_button, None))
+        self.find_button = button(tr("Найти сообщения"), "", self._find)
+        self.box.addLayout(
+            row(label(tr("За последние"), "text"), self.days, self.find_button, None)
+        )
         self.found = label("", "text", wrap=True)
-        self.start = button("Проверить", "main", self._start)
-        self.cancel = button("Отмена", "", self._cancel_found)
-        self.stop = button("Остановить", "", lambda: self.core.ask(self, "recheck_stop"))
+        self.start = button(tr("Проверить"), "main", self._start)
+        self.cancel = button(tr("Отмена"), "", self._cancel_found)
+        self.stop = button(tr("Остановить"), "", lambda: self.core.ask(self, "recheck_stop"))
         self.box.addWidget(self.found)
         self.box.addLayout(row(self.start, self.cancel, self.stop, None))
         self._recheck_view("idle")
 
         self.box.addSpacing(18)
-        self.delete = button("Удалить схему", "danger", self._ask_delete)
-        self.sure = label("Схема, её чаты и настройки пропадут. Журнал останется в файлах. "
-                          "Сам бот Telegram не удалится.", "warn", wrap=True)
-        self.yes = button("Да, удалить", "danger", self._delete)
-        self.no = button("Отмена", "", self._keep)
+        self.delete = button(tr("Удалить схему"), "danger", self._ask_delete)
+        self.sure = label(tr("Схема, её чаты и настройки пропадут. Журнал останется в файлах. "
+                             "Сам бот Telegram не удалится."), "warn", wrap=True)
+        self.yes = button(tr("Да, удалить"), "danger", self._delete)
+        self.no = button(tr("Отмена"), "", self._keep)
         self.box.addLayout(row(self.delete, None))
         self.box.addWidget(self.sure)
         self.box.addLayout(row(self.yes, self.no, None))
@@ -175,10 +179,12 @@ class BotSettingsPage(Page):
         if not self.name.hasFocus():
             self.name.setText(data["name"])
         self.active.toggle.set_quietly(data["active"])
-        self.destination.setText(f"Сейчас: {data['destination']}." if data["has_bot"] else
-                                 "Бот Telegram ещё не подключён: заказам некуда приходить.")
+        self.destination.setText(tr("Сейчас: {}.", data['destination']) if data["has_bot"] else
+                                 tr("Бот Telegram ещё не подключён: заказам некуда приходить."))
         restyle(self.destination, "text" if data["has_bot"] else "warn")
-        self.connect_button.setText("Подключить другого бота" if data["has_bot"] else "Подключить бота")
+        self.connect_button.setText(
+            tr("Подключить другого бота") if data["has_bot"] else tr("Подключить бота")
+        )
         self.other_chat.setVisible(data["has_bot"])
         self.core.ask(self, "destinations", self.bot_id, done=self._show_shared)
         self.missed.toggle.set_quietly(data["catch_up"])
@@ -212,10 +218,14 @@ class BotSettingsPage(Page):
     def _rename(self) -> None:
         name = " ".join(self.name.text().split())
         restyle(self.name_note, "good")
-        self.core.ask(self, "update_bot", self.bot_id, {"name": name},
-                      done=lambda _: (self.name_note.setText("Сохранено"), self.renamed.emit(name)),
-                      failed=lambda text: (restyle(self.name_note, "error"),
-                                           self.name_note.setText(text)))
+        self.core.ask(
+            self,
+            "update_bot",
+            self.bot_id,
+            {"name": name},
+            done=lambda _: (self.name_note.setText(tr("Сохранено")), self.renamed.emit(name)),
+            failed=lambda text: (restyle(self.name_note, "error"), self.name_note.setText(text)),
+        )
 
     # --- checking the last days again ---
 
@@ -229,7 +239,7 @@ class BotSettingsPage(Page):
         self.stop.setVisible(state == "running")
 
     def _find(self) -> None:
-        self._say_found("Читаю чаты… В больших чатах это займёт минуту.", "muted")
+        self._say_found(tr("Читаю чаты… В больших чатах это займёт минуту."), "muted")
         self._recheck_view("finding")
         self.core.ask(self, "recheck_find", self.bot_id, self.days.value(), done=self._show_found,
                       failed=lambda text: (self._say_found(text, "error"),
@@ -237,23 +247,23 @@ class BotSettingsPage(Page):
 
     def _show_found(self, data: dict) -> None:
         if not data["groups"]:
-            self._say_found(f"За {data['days']} дн. нет сообщений, которые схема ещё не "
-                            "присылала.", "text")
+            self._say_found(tr("За {} дн. нет сообщений, которые схема ещё не присылала.",
+                               data['days']), "text")
             self._recheck_view("idle")
             return
-        words = (f"Нашлось {spaced(data['messages'])} "
-                 f"{plural(data['messages'], 'сообщение', 'сообщения', 'сообщений')} в "
-                 f"{data['chats']} {plural(data['chats'], 'чате', 'чатах', 'чатах')}. "
-                 f"До нейросетей дойдут {spaced(data['to_ai'])}, остальные бесплатно отсеют "
-                 "фильтры. ")
-        words += ("Нейросети не понадобятся." if not data["to_ai"] else
-                  f"Это будет стоить не больше примерно {money(data['cost'])}.")
+        words = (tr("Нашлось {} {} в {} {}. До нейросетей дойдут {}, остальные бесплатно отсеют "
+                    "фильтры. ", spaced(data['messages']),
+                    plural(data['messages'], 'сообщение', 'сообщения', 'сообщений'),
+                    data['chats'], plural(data['chats'], 'чате', 'чатах', 'чатах'),
+                    spaced(data['to_ai'])))
+        words += (tr("Нейросети не понадобятся.") if not data["to_ai"] else
+                  tr("Это будет стоить не больше примерно {}.", money(data['cost'])))
         self._say_found(words, "text")
         self._recheck_view("found")
 
     def _start(self) -> None:
         self._recheck_view("running")
-        self._say_found("Начинаю…", "muted")
+        self._say_found(tr("Начинаю…"), "muted")
         self.core.ask(self, "recheck_start", self.bot_id,
                       failed=lambda text: (self._say_found(text, "error"),
                                            self._recheck_view("idle")))
@@ -266,15 +276,16 @@ class BotSettingsPage(Page):
         cards = f"{data['sent']} {plural(data['sent'], 'карточка', 'карточки', 'карточек')}"
         if not data["finished"]:
             self._recheck_view("running")
-            self._say_found(f"Проверено {data['done']} из {data['total']}, прислано {cards}.",
+            self._say_found(tr("Проверено {} из {}, прислано {}.", data['done'], data['total'],
+                               cards),
                             "text")
             return
         self._recheck_view("idle")
         if data["error"]:
-            self._say_found(f"{data['error']} Проверено {data['done']} из {data['total']}, "
-                            f"прислано {cards}.", "warn")
+            self._say_found(tr("{} Проверено {} из {}, прислано {}.", data['error'], data['done'],
+                               data['total'], cards), "warn")
         else:
-            self._say_found(f"Готово: проверено {data['done']}, прислано {cards}.", "good")
+            self._say_found(tr("Готово: проверено {}, прислано {}.", data['done'], cards), "good")
 
     def _say_found(self, text: str, kind: str) -> None:
         restyle(self.found, kind)
@@ -292,7 +303,7 @@ class BotSettingsPage(Page):
     def _show_shared(self, places: list[dict]) -> None:
         """The bots of other schemes: the same bot can serve several schemes."""
         self.shared.clear()
-        self.shared.addItem("Бот из другой схемы  ▾", "")
+        self.shared.addItem(tr("Бот из другой схемы  ▾"), "")
         for place in places:
             self.shared.addItem(place["text"], place["id"])
         self.shared.setVisible(bool(places))
@@ -351,11 +362,14 @@ class BotPage(QWidget):
         self.card = CardPage(core)
         self.journal = JournalPage(core)
         self.settings = BotSettingsPage(core)
-        self.sections = [("Каналы", "chats", self.chats), ("Фильтры", "filter", self.filters),
-                         ("Нейросети", "blocks", self.blocks),
-                         ("Карточка", "card", self.card),
-                         ("Журнал", "journal", self.journal),
-                         ("Настройки", "settings", self.settings)]
+        self.sections = [
+            (tr("Каналы"), "chats", self.chats),
+            (tr("Фильтры"), "filter", self.filters),
+            (tr("Нейросети"), "blocks", self.blocks),
+            (tr("Карточка"), "card", self.card),
+            (tr("Журнал"), "journal", self.journal),
+            (tr("Настройки"), "settings", self.settings),
+        ]
         for _, _, page in self.sections:  # the bot's name is the big title here
             page.box.setContentsMargins(32, 6, 36, 30)
             restyle(page.box.itemAt(0).widget(), "section")
@@ -365,7 +379,7 @@ class BotPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 16, 0, 0)
         outer.setSpacing(4)
-        outer.addLayout(row(button(" Все схемы", "link", self.back.emit, "back"), None))
+        outer.addLayout(row(button(tr(" Все схемы"), "link", self.back.emit, "back"), None))
         self.title = label("", "title")
         self.title.setContentsMargins(4, 0, 0, 8)
         outer.addWidget(self.title)
@@ -423,16 +437,16 @@ class NewBotPage(Page):
 
     def __init__(self, core):
         super().__init__(core)
-        self.box.addLayout(row(button(" Все схемы", "link", self.back.emit, "back"), None))
-        self.box.addWidget(label("Новая схема", "title"))
-        self.box.addWidget(label("Название видно только вам. Потом подключите бота Telegram "
-                                 "(можно того же, что у другой схемы) и выберете чаты.",
+        self.box.addLayout(row(button(tr(" Все схемы"), "link", self.back.emit, "back"), None))
+        self.box.addWidget(label(tr("Новая схема"), "title"))
+        self.box.addWidget(label(tr("Название видно только вам. Потом подключите бота Telegram "
+                                    "(можно того же, что у другой схемы) и выберете чаты."),
                                  "muted", wrap=True))
-        self.name = QLineEdit(placeholderText="Например: Ремонт, крупные заказы")
+        self.name = QLineEdit(placeholderText=tr("Например: Ремонт, крупные заказы"))
         self.name.setMaxLength(60)
         self.name.returnPressed.connect(self._create)
         self.box.addWidget(self.name)
-        self.make = button("Создать", "main", self._create)
+        self.make = button(tr("Создать"), "main", self._create)
         self.box.addLayout(row(self.make, None))
         self.error = label("", "error", wrap=True)
         self.box.addWidget(self.error)
@@ -451,4 +465,4 @@ class NewBotPage(Page):
 
 
 def money(dollars: float) -> str:
-    return "меньше цента" if dollars < 0.01 else f"${dollars:.2f}"
+    return tr("меньше цента") if dollars < 0.01 else f"${dollars:.2f}"

@@ -5,22 +5,24 @@ all came out empty (no username, no link to the message…) disappears. Long car
 into several messages; no text is cut off.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
 
+from .i18n import N_, tr
+from .marks import canonical, translated
 from .models import Group, Message
 
 LIMIT = 4096  # Telegram counts visible text in UTF-16 units
-MISSED_NOTE = "⏱ пришло, пока комп был выключен"
-RECHECK_NOTE = "🔁 найдено при перепроверке"
+MISSED_NOTE = N_("⏱ пришло, пока комп был выключен")
+RECHECK_NOTE = N_("🔁 найдено при перепроверке")
 # lines at the top of a card that changed after it was sent
-EDITED_HEAD = "✏️ Автор изменил сообщение, карточка обновлена"
-GLUED_HEAD = "➕ Автор дописал сообщение, карточка обновлена"
-FOUND_AFTER_EDIT = "✏️ Стало заказом после правки автора"
-NOT_ORDER_HEAD = "⚪️ После правки это уже не похоже на заказ"
-DELETED_HEAD = "🔴 Сообщение удалено, нажимать нет смысла"
-MOVED_HEAD = "🔁 Карточка обновлена, новая ниже"
+EDITED_HEAD = N_("✏️ Автор изменил сообщение, карточка обновлена")
+GLUED_HEAD = N_("➕ Автор дописал сообщение, карточка обновлена")
+FOUND_AFTER_EDIT = N_("✏️ Стало заказом после правки автора")
+NOT_ORDER_HEAD = N_("⚪️ После правки это уже не похоже на заказ")
+DELETED_HEAD = N_("🔴 Сообщение удалено, нажимать нет смысла")
+MOVED_HEAD = N_("🔁 Карточка обновлена, новая ниже")
 
 
 def utf16_len(text: str) -> int:
@@ -69,7 +71,8 @@ def split_text(text: str, first: int, rest: int) -> list[str]:
 CARD_MARKS = ["заголовок", "время", "автор", "ник автора", "чат", "текст", "написать человеку",
               "перейти к сообщению", "ссылка на сообщение", "ссылка на автора", "есть фото",
               "пометка о пропущенном"]
-LINKS = {"написать человеку": "Написать человеку", "перейти к сообщению": "Перейти к сообщению"}
+LINKS = {"написать человеку": N_("Написать человеку"),
+         "перейти к сообщению": N_("Перейти к сообщению")}
 DEFAULT_TEMPLATE = """**{{заголовок}}**
 {{время}}
 {{автор}} · {{чат}}
@@ -82,9 +85,14 @@ DEFAULT_TEMPLATE = """**{{заголовок}}**
 _TOKEN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}|\*\*")
 
 
+def default_template() -> str:
+    """The template a new scheme starts with, its marks in the chosen language."""
+    return translated(DEFAULT_TEMPLATE)
+
+
 @dataclass
 class CardSettings:
-    template: str = DEFAULT_TEMPLATE
+    template: str = field(default_factory=default_template)
     photos: bool = True
     gifs: bool = True
     files: bool = False  # heavy to download
@@ -97,7 +105,7 @@ def card_values(group: Group, title: str, missed: bool | str = False,
     """Plain values for the marks; the two link marks hold their addresses."""
     m = group.first
     return {
-        "заголовок": " ".join(title.split())[:100] or "Новый заказ",
+        "заголовок": " ".join(title.split())[:100] or tr("Новый заказ"),
         "время": datetime.fromtimestamp(m.date).strftime("%d.%m.%Y %H:%M"),
         "автор": m.author_name[:100],
         "ник автора": f"@{m.author_username}" if m.author_username else "",
@@ -107,9 +115,9 @@ def card_values(group: Group, title: str, missed: bool | str = False,
         "перейти к сообщению": message_link(m) or "",
         "ссылка на сообщение": message_link(m) or "",
         "ссылка на автора": author_link(m) or "",
-        "есть фото": "да" if any(x.has_media for x in group.messages) else "нет",
-        "пометка о пропущенном": missed if isinstance(missed, str) else
-        MISSED_NOTE if missed else "",
+        "есть фото": tr("да") if any(x.has_media for x in group.messages) else tr("нет"),
+        "пометка о пропущенном": tr(missed) if isinstance(missed, str) else
+        tr(MISSED_NOTE) if missed else "",
         **(extra or {}),
     }
 
@@ -127,14 +135,14 @@ def segments(template: str, values: dict[str, str]) -> list[tuple[str, str, str]
             if found.group(0) == "**":
                 bold = not bold
                 continue
-            key = found.group(1).strip().lower()
+            key = canonical(found.group(1))
             value = str(values.get(key, "")).strip()
             marks += 1
             if not value:
                 continue
             filled += 1
             if key in LINKS:
-                pieces.append(("link", LINKS[key], value))
+                pieces.append(("link", tr(LINKS[key]), value))
             else:
                 pieces.append(("bold" if bold else "plain", value, ""))
         if position < len(line):
@@ -170,7 +178,7 @@ def build_card(group: Group, title: str, missed: bool | str = False,
     if not any(text.strip() for _, text, _ in pieces):
         pieces = [("plain", group.shown or title, "")]  # the template showed nothing
     if head:
-        pieces = [("bold", head, ""), ("plain", "\n\n", "")] + pieces
+        pieces = [("bold", tr(head), ""), ("plain", "\n\n", "")] + pieces
     parts: list[list[tuple[str, str, str]]] = [[]]
     used = 0
     for kind, text, url in pieces:
@@ -198,11 +206,11 @@ def with_head(parts: list[str], head: str) -> list[str]:
     """Puts a bold line on top of a card that is already built."""
     if not parts:
         return parts
-    return [f"<b>{escape(head)}</b>\n\n{parts[0]}", *parts[1:]]
+    return [f"<b>{escape(tr(head))}</b>\n\n{parts[0]}", *parts[1:]]
 
 
 def keyboard(card_id: int) -> dict:
     return {"inline_keyboard": [[
-        {"text": "Не заказ", "callback_data": f"no:{card_id}"},
-        {"text": "Реклама", "callback_data": f"ad:{card_id}"},
+        {"text": tr("Не заказ"), "callback_data": f"no:{card_id}"},
+        {"text": tr("Реклама"), "callback_data": f"ad:{card_id}"},
     ]]}

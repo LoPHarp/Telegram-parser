@@ -5,6 +5,8 @@ import re
 
 import httpx
 
+from .i18n import tr
+
 TOKEN_FORMAT = re.compile(r"\d+:[A-Za-z0-9_-]+")
 
 
@@ -23,7 +25,7 @@ class BotError(Exception):
 class Bot:
     def __init__(self, token: str, client: httpx.AsyncClient | None = None, attempts: int = 3):
         if not TOKEN_FORMAT.fullmatch(token):
-            raise BotError("Это не похоже на токен бота", 401)
+            raise BotError(tr("Это не похоже на токен бота"), 401)
         self._url = f"https://api.telegram.org/bot{token}/"
         self.client = client or httpx.AsyncClient()
         self.attempts = attempts

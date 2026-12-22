@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 
 import anthropic
 
-from .blocks import DATA_NOTE, Answer, Block, read_answer, schema
+from .blocks import DATA_NOTE, Answer, Block, model_language, read_answer, schema
+from .i18n import N_, tr
 
 # USD per million tokens. The user can change them in the settings (prices change).
 # A cache write costs 1.25 times the input for 5 minutes and 2 times for 1 hour;
@@ -17,16 +18,17 @@ DEFAULT_PRICES = {
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20,
                         "write_5m": 5.00, "write_1h": 8.00},
 }
-PRICE_NAMES = {"input": "вход", "output": "ответ", "cache_read": "чтение кэша",
-               "write_5m": "запись кэша на 5 минут", "write_1h": "запись кэша на 1 час"}
+PRICE_NAMES = {"input": N_("вход"), "output": N_("ответ"), "cache_read": N_("чтение кэша"),
+               "write_5m": N_("запись кэша на 5 минут"),
+               "write_1h": N_("запись кэша на 1 час")}
 # the older form: input, output, cache read, cache write (for the terminal tools)
 PRICES = {model: [p["input"], p["output"], p["cache_read"], p["write_5m"]]
           for model, p in DEFAULT_PRICES.items()}
 CACHE_MODES = {  # what the user picks for a block -> name in the window
-    "auto": "сам решает (Haiku: 5 минут, остальные: без кэша)",
-    "none": "без кэша",
-    "5m": "кэш на 5 минут",
-    "1h": "кэш на 1 час",
+    "auto": N_("сам решает (Haiku: 5 минут, остальные: без кэша)"),
+    "none": N_("без кэша"),
+    "5m": N_("кэш на 5 минут"),
+    "1h": N_("кэш на 1 час"),
 }
 MIN_CACHE_TOKENS = 512  # a shorter start of the request is not cached at all
 
@@ -61,8 +63,8 @@ class Call:
         write = p["write_1h"] if self.ttl == "1h" else p["write_5m"]
         return (self.input * p["input"] + self.output * p["output"] +
                 self.cache_read * p["cache_read"] + self.cache_write * write) / 1_000_000
-SYSTEM = ("Ты помогаешь разбирать сообщения из Telegram-чатов. Выполни задание из сообщения "
-          "пользователя. " + DATA_NOTE)
+SYSTEM = N_("Ты помогаешь разбирать сообщения из Telegram-чатов. Выполни задание из сообщения "
+            "пользователя. ")
 TEXT_ANSWER_TOKENS = 1500
 FIELDS_ANSWER_TOKENS = 4000
 
@@ -117,6 +119,11 @@ def _marker(mode: str) -> dict:
     return {"type": "ephemeral", "ttl": "1h"} if mode == "1h" else {"type": "ephemeral"}
 
 
+def system_note(block: Block) -> str:
+    to = model_language(block.prompt)
+    return tr(SYSTEM, to=to) + tr(DATA_NOTE, to=to)
+
+
 def _request_parts(block: Block, prompt: str) -> tuple[list[dict], object, int]:
     """The system part, the user's content, and how many characters may be cached.
 
@@ -127,8 +134,9 @@ def _request_parts(block: Block, prompt: str) -> tuple[list[dict], object, int]:
     """
     mode = cache_mode(block)
     head = getattr(prompt, "head", 0)  # set by blocks.render_prompt
-    system = [{"type": "text", "text": SYSTEM}]
-    prefix = len(SYSTEM) + head
+    note = system_note(block)
+    system = [{"type": "text", "text": note}]
+    prefix = len(note) + head
     if mode == "none":
         return system, str(prompt), prefix
     if head and head < len(prompt):
