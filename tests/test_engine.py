@@ -584,7 +584,10 @@ def test_prices_cache_and_statistics_are_kept_and_counted(world):
             "input": 3.5}
         with pytest.raises(UserError):
             await engine.set_prices("claude-sonnet-5-5", {"input": "дорого"})
-        minutes = await engine.calls_chart("claude-sonnet-5-5", now - 3600, "hour")
+        view = {"kind": "minutes", "start": now - 3600}
+        minutes = [sum(c for c, _ in b["models"].values())
+                   for b in (await engine.timeline("today", view))["buckets"]]
         assert minutes[:30] == [1] * 30 and sum(minutes) == 30
+        assert data["checked"] == 30 and data["recheck_on"] is False
 
     world.run(scenario)

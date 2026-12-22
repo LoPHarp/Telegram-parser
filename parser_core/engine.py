@@ -709,7 +709,10 @@ class Engine:
         since = stats.since_of(period, now)
         calls = self.state.calls(since, bot_id=bot_id)
         every = self.state.calls(0, bot_id=bot_id)  # the totals by day and week need all
-        counts = self.state.counts(since, bot_id)
+        # the journal is older than the log of calls: compare only what both of them cover
+        first = every[0]["ts"] if every else None
+        early = first is not None and first > since
+        counts = self.state.counts(first if early else since, bot_id)
         models = []
         for row in stats.by_model(calls):
             times = [r["ts"] for r in every if r["model"] == row["model"]]
@@ -720,13 +723,16 @@ class Engine:
         changes = stats.rechecks(self.state.changes(since, bot_id), calls)
         return {"period": period, "received": counts["read"], "sent": counts["sent"],
                 "dropped": counts["dropped"], "models": models, "rechecks": changes,
-                "cost": sum(m["cost"] for m in models)}
+                "checked": stats.checked(calls), "cost": sum(m["cost"] for m in models),
+                "counted_from": first if early else None,
+                "recheck_on": any(b.recheck_changes for b in self.config.bots)}
 
-    async def calls_chart(self, model: str, start: int, unit: str = "day") -> list[int]:
-        """Calls of a model by hour of a day (unit "day") or by minute of an hour ("hour")."""
-        end = start + (86400 + 3600 if unit == "day" else 3600)  # a day may have 25 hours
-        times = [r["ts"] for r in self.state.calls(start, end, model)]
-        return stats.by_hour(times, start) if unit == "day" else stats.by_minute(times, start)
+    async def timeline(self, period: str, view: dict | None = None) -> dict:
+        """Calls and money by time. view: what a click opened; None: the whole period."""
+        if view is None:
+            first = next(iter(self.state.calls(0)), None)
+            view = stats.root_view(period, first and first["ts"], time.time())
+        return stats.timeline(self.state.calls(view["start"], stats.view_end(view)), view)
 
     async def cache_advice(self) -> list[dict]:
         """For each model that was asked in the last week: whether a cache pays off."""

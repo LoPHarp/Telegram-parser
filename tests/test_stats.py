@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import datetime
 
 import pytest
@@ -22,12 +23,53 @@ def test_gaps_are_sorted_into_three_buckets():
     assert stats.gaps(times) == {"short": 2, "middle": 1, "long": 1}
 
 
-def test_calls_by_hour_and_by_minute():
-    times = [DAY + 3600 * 9 + 5, DAY + 3600 * 9 + 70, DAY + 3600 * 13]
-    hours = stats.by_hour(times, DAY)
-    assert hours[9] == 2 and hours[13] == 1 and sum(hours) == 3
-    minutes = stats.by_minute(times, DAY + 3600 * 9)
-    assert minutes[0] == 1 and minutes[1] == 1
+def test_timeline_by_hour_and_by_minute():
+    state = State()
+    for ts in (DAY + 60, DAY + 3600 * 9 + 5, DAY + 3600 * 9 + 125):
+        add(state, ts)
+    add(state, DAY + 3600 * 9 + 6, HAIKU)
+    day = stats.timeline(state.calls(), {"kind": "hours", "start": DAY})
+    assert [b["hour"] for b in day["buckets"]] == list(range(24))
+    assert day["models"] == [HAIKU, SONNET]
+    count, cost = day["buckets"][9]["models"][SONNET]
+    assert count == 2 and cost == pytest.approx(2 * (1000 * 2 + 100 * 10) / 1e6)
+    assert sum(c for b in day["buckets"] for c, _ in b["models"].values()) == 4
+    minutes = stats.timeline(state.calls(), {"kind": "minutes", "start": DAY + 3600 * 9})
+    assert len(minutes["buckets"]) == 60
+    assert [i for i, b in enumerate(minutes["buckets"]) if b["models"]] == [0, 2]
+
+
+def test_long_time_is_shown_by_weeks_and_short_by_days():
+    now = DAY + 3600 * 12
+    assert stats.root_view("today", None, now) == {"kind": "hours", "start": DAY}
+    assert stats.root_view("week", DAY - 90 * 86400, now)["count"] == 7
+    assert stats.root_view("all", None, now)["count"] == 7
+    assert stats.root_view("all", DAY - 20 * 86400, now)["kind"] == "days"
+    long = stats.root_view("all", DAY - 200 * 86400, now)
+    assert long["kind"] == "weeks" and long["start"] <= DAY - 200 * 86400
+    assert stats.view_end(long) > now
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the time zone cannot be changed")
+def test_clock_shift_keeps_24_hours_and_whole_days(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Kyiv")
+    time.tzset()
+    try:
+        for shifted, hours in (((2026, 10, 25), 25), ((2026, 3, 29), 23)):
+            start = int(time.mktime((*shifted, 0, 0, 0, 0, 0, -1)))
+            view = {"kind": "hours", "start": start}
+            assert stats.view_end(view) - start == hours * 3600
+            state = State()
+            for n in range(hours):
+                add(state, start + n * 3600)
+            day = stats.timeline(state.calls(), view)
+            assert len(day["buckets"]) == 24
+            assert sum(b["models"][m][0] for b in day["buckets"] for m in b["models"]) == hours
+            days = stats.timeline(state.calls(), {"kind": "days", "start": start, "count": 2})
+            assert days["buckets"][0]["models"] and not days["buckets"][1]["models"]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_per_hour_and_totals():

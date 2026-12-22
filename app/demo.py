@@ -18,6 +18,7 @@ from parser_core.cards import CardSettings
 from parser_core.config import Config
 from parser_core.engine import Engine, UserError
 from parser_core.lists import KEYWORDS
+from parser_core.models import Group, Message
 from parser_core.state import State
 
 from . import system, theme
@@ -91,7 +92,7 @@ class DemoEngine:
 
     # the statistics are counted by the real code, from made-up calls
     stats = Engine.stats
-    calls_chart = Engine.calls_chart
+    timeline = Engine.timeline
     cache_advice = Engine.cache_advice
     prices = Engine.prices
 
@@ -245,6 +246,13 @@ class DemoEngine:
     async def set_key(self, key): ...
 
 
+def _made_up_entry(state: State, ts: int, order: bool) -> int:
+    message = Message(1, "Ремонт", ts, ts, "user1", "Анна", "Нужен мастер")
+    state.log(Group([message]), "ad_pattern", bot_id="a")  # one more, stopped for free
+    return state.log(Group([message]), "sent" if order and ts % 3 == 0 else "ai_dropped",
+                     bot_id="a")
+
+
 def _made_up_calls() -> State:
     """Three days of work: Haiku looks at a message every few minutes, Sonnet more rarely."""
     import random
@@ -255,13 +263,14 @@ def _made_up_calls() -> State:
         hour = time.localtime(ts).tm_hour
         ts += rnd.randint(40, 400) if 8 <= hour < 22 else rnd.randint(600, 3000)
         seeking = rnd.random() < 0.15
+        entry = _made_up_entry(state, ts, seeking)
         haiku = Call("claude-haiku-5-5", 700, 20, 0, 0, "5m", 900)
-        state.add_call(ts, "a", None, 1, haiku, haiku.cost(), seeking)
+        state.add_call(ts, "a", entry, 1, haiku, haiku.cost(), seeking)
         if seeking:
             sonnet = Call("claude-sonnet-5-5", 3200, 180, 0, 0, "none", 6000)
-            state.add_call(ts + 3, "a", None, 2, sonnet, sonnet.cost(), rnd.random() < 0.4)
+            state.add_call(ts + 3, "a", entry, 2, sonnet, sonnet.cost(), rnd.random() < 0.4)
             if rnd.random() < 0.25:
-                state.add_call(ts + 200, "a", None, 2, sonnet, sonnet.cost(), True, "edit")
+                state.add_call(ts + 200, "a", entry, 2, sonnet, sonnet.cost(), True, "edit")
                 state.add_change(ts + 200, "a", 1, "edit", "sent", "sent", 2)
     for before, after, block in (("ai_dropped", "sent", 1), ("ai_dropped", "ai_dropped", 2),
                                  ("too_short", "sent", 0)):

@@ -6,6 +6,7 @@ from .ai import DEFAULT_PRICES, MIN_CACHE_TOKENS, prices_for
 
 CHARS_PER_TOKEN = 2.5  # Russian text: about two and a half letters per token
 FIVE_MINUTES, HOUR = 300, 3600
+MOST_DAYS = 31  # a longer time is shown by weeks
 GAPS = (("short", "меньше 5 минут"), ("middle", "от 5 минут до часа"), ("long", "больше часа"))
 MODEL_NAMES = {"claude-haiku-5-5": "Haiku", "claude-sonnet-5-5": "Sonnet",
                "claude-opus-5-5": "Opus"}
@@ -44,6 +45,13 @@ def by_model(rows) -> list[dict]:
     return sorted(table.values(), key=lambda t: _order(t["model"]))
 
 
+def checked(rows) -> int:
+    """How many messages the models looked at; one that several blocks saw counts once."""
+    first = [r for r in rows if not r["rerun"]]
+    return len({(r["bot_id"], r["journal_id"]) if r["journal_id"] is not None else r["id"]
+                for r in first})
+
+
 # --- by time ---
 
 def per_hour(times: list[int], now: float) -> float:
@@ -58,23 +66,66 @@ def day_start(moment: float) -> int:
     return int(datetime(d.year, d.month, d.day).timestamp())
 
 
-def by_hour(times: list[int], day: int) -> list[int]:
-    """Calls in each of the 24 hours of the day that starts at `day` (local time)."""
-    counts = [0] * 24
-    end = int((datetime.fromtimestamp(day) + timedelta(days=1)).timestamp())
-    for ts in times:
-        if day <= ts < end:
-            counts[datetime.fromtimestamp(ts).hour] += 1
-    return counts
+def _start_of(day: datetime) -> int:
+    return int(datetime(day.year, day.month, day.day).timestamp())
 
 
-def by_minute(times: list[int], hour: int) -> list[int]:
-    """Calls in each minute of the hour that starts at `hour`."""
-    counts = [0] * 60
-    for ts in times:
-        if hour <= ts < hour + HOUR:
-            counts[(ts - hour) // 60] += 1
-    return counts
+def root_view(period: str, first: int | None, now: float) -> dict:
+    """What the chart shows for a period: today by hours, longer ones by days or weeks."""
+    if period == "today":
+        return {"kind": "hours", "start": day_start(now)}
+    today = datetime.fromtimestamp(day_start(now))
+    begin = today - timedelta(days=6)
+    if period == "all" and first is not None:
+        begin = min(begin, datetime.fromtimestamp(day_start(first)))
+    days = (today - begin).days + 1
+    if days <= MOST_DAYS:
+        return {"kind": "days", "start": _start_of(begin), "count": days}
+    monday = begin - timedelta(days=begin.weekday())
+    return {"kind": "weeks", "start": _start_of(monday),
+            "count": (today - monday).days // 7 + 1}
+
+
+def view_end(view: dict) -> int:
+    begin = datetime.fromtimestamp(view["start"])
+    if view["kind"] == "minutes":
+        return view["start"] + HOUR
+    days = {"hours": 1, "days": view.get("count", 7), "weeks": 7 * view.get("count", 1)}
+    return _start_of(begin + timedelta(days=days[view["kind"]]))
+
+
+def timeline(rows, view: dict) -> dict:
+    """Calls and dollars of each model in every week, day, hour or minute of the view.
+
+    Days and hours go by the clock on the wall, so a day with a shifted clock keeps 24 hours.
+    """
+    kind, begin = view["kind"], datetime.fromtimestamp(view["start"])
+    if kind == "minutes":
+        buckets = [{"start": view["start"] + 60 * n} for n in range(60)]
+    elif kind == "hours":
+        buckets = [{"start": int((begin + timedelta(hours=n)).timestamp()), "hour": n}
+                   for n in range(24)]
+    else:
+        size = 7 if kind == "weeks" else 1
+        buckets = [{"start": _start_of(begin + timedelta(days=size * n))}
+                   for n in range(view["count"])]
+    for bucket in buckets:
+        bucket["models"] = {}
+    end = view_end(view)
+    for r in rows:
+        if not view["start"] <= r["ts"] < end:
+            continue
+        moment = datetime.fromtimestamp(r["ts"])
+        if kind == "minutes":
+            index = (r["ts"] - view["start"]) // 60
+        elif kind == "hours":
+            index = moment.hour
+        else:
+            index = (moment.date() - begin.date()).days // (7 if kind == "weeks" else 1)
+        count, cost = buckets[index]["models"].get(r["model"], (0, 0.0))
+        buckets[index]["models"][r["model"]] = (count + 1, cost + (r["cost"] or 0))
+    models = sorted({m for b in buckets for m in b["models"]}, key=_order)
+    return view | {"buckets": buckets, "models": models}
 
 
 def totals(times: list[int], now: float) -> dict[str, int]:

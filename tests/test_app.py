@@ -636,17 +636,79 @@ def test_statistics_show_models_and_calls_by_time(make):
     texts = [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
     assert "Haiku" in texts and "Sonnet" in texts
     assert any(t.startswith("Потрачено: $") for t in texts)
-    assert any("Расход на эту модель вырос" in t for t in texts)
-    assert sum(page.chart.bars.values) > 0 and len(page.chart.bars.values) == 24
-    page.chart._pick(12)
-    wait(300)
-    assert len(page.chart.bars.values) == 60 and page.chart.back.isVisible()
-    page.chart.back.click()
-    wait(300)
-    assert len(page.chart.bars.values) == 24
+    # rechecks are off in every scheme: nothing is told about them, only what changed
+    assert any(t.startswith("Изменено сообщений") for t in texts)
+    assert not any("овторн" in t or "зря" in t for t in texts)
+    chart, bars = page.chart, page.chart.bars
+    assert len(bars.columns) == 7 and sum(map(bars.total, range(7))) > 0
+    page.period_buttons["today"].click()
+    wait(400)
+    assert [c["label"] for c in bars.columns] == [str(h) for h in range(24)]
+    chart.pick(12)
+    wait(400)
+    assert len(bars.columns) == 60 and chart.back.isVisible()
+    chart.back.click()
+    wait(400)
+    assert len(bars.columns) == 24 and not chart.back.isVisible()
     page.period_buttons["all"].click()
     wait(300)
     assert page.period == "all"
+
+
+def test_statistics_tell_about_rechecks_when_they_are_on(make):
+    window, engine = make()
+    window.stats_button.click()
+    wait(400)
+    page = window.stats
+    page.show_data(page.data | {"recheck_on": True})
+    texts = [w.text() for w in page.findChildren(QLabel)]
+    assert any("Расход на эту модель вырос" in t for t in texts)
+    assert any(t.startswith("Повторных проверок после правок") for t in texts)
+
+
+def test_columns_answer_to_the_pointer_and_the_keys(make):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+
+    from app.charts import Columns
+
+    make()
+    bars, picked = Columns(), []
+    bars.picked.connect(picked.append)
+    bars.show_columns([{"label": str(h), "title": f"{h}:00", "values": {"m": h},
+                        "lines": [("#ffffff", f"m: {h}")], "total": f"Всего: {h}"}
+                       for h in range(24)], [("m", "#ffffff")], str, True, True, False)
+    for width in (700, 1100):
+        bars.resize(width, 330)
+        bars.show()
+        slot = bars._plot().width() / 24
+        for h in (0, 7, 23):  # an empty place above a low column counts too
+            place = QPointF(bars._plot().left() + (h + 0.5) * slot, 40)
+            QApplication.sendEvent(bars, QMouseEvent(
+                QEvent.MouseMove, place, place, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            assert bars.current == h
+            bars.grab()
+    QTest.mouseClick(bars, Qt.LeftButton, Qt.NoModifier, bars.rect().center())
+    assert picked and picked[-1] in (11, 12, 13)
+    bars._set_current(4)
+    QTest.keyClick(bars, Qt.Key_Right)
+    QTest.keyClick(bars, Qt.Key_Return)
+    assert picked[-1] == 5
+    bars._set_current(0)
+    QTest.keyClick(bars, Qt.Key_Return)  # nothing happened in that hour
+    assert picked[-1] == 5
+
+
+def test_axis_values_are_round():
+    from app.charts import nice_ticks
+
+    assert nice_ticks(316, True) == [0, 100, 200, 300, 400]
+    assert nice_ticks(1, True) == [0, 1] and nice_ticks(0, True) == [0, 1]
+    for top in (2, 3, 7, 19, 1234, 98765):
+        ticks = nice_ticks(top, True)
+        assert ticks[-1] >= top and 2 <= len(ticks) <= 5 and all(t == int(t) for t in ticks)
+    assert nice_ticks(0.037, False)[-1] == pytest.approx(0.04)
 
 
 def test_cache_page_gives_advice_and_prices_are_edited(make):
