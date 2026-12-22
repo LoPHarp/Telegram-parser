@@ -44,12 +44,12 @@ class TextsSource(FakeSource):
         return {i: self.now_texts.get(i, "") for i in msg_ids}
 
 
-def make():
+def make(recheck=True):
     state, clock, source, fake, ai = State(), Clock(), TextsSource(), FakeTelegram(), PickyAI()
     bot = BotConfig(id="b1", name="Бот", chats=[CHAT_ID], bot_chat_id=CHAT)
     outbox = Outbox(fake.bot, state, CHAT, bot_id="b1", config=bot)
     one = BotRun(bot, Pipeline(bot, state, ai, retry_delays=(), clock=clock), outbox)
-    live = Live(Config(bots=[bot]), state, source, [one], say=lambda text: None,
+    live = Live(Config(bots=[bot], recheck_changes=recheck), state, source, [one], say=lambda text: None,
                 chat_pause=0, clock=clock)
     asyncio.run(live.start())
     return live, source, fake, ai, clock
@@ -180,6 +180,55 @@ def test_continuation_updates_the_card_instead_of_sending_another():
     source.push(order(103, "Нужна плитка в ванной", author="other", date=NOW + 50))
     step(live, clock)
     assert len(fake.sent()) == 2  # another author is another message
+
+
+def test_rechecks_are_off_by_default():
+    assert Config().recheck_changes is False
+
+
+def test_without_rechecks_an_order_card_follows_the_message_for_free():
+    live, source, fake, ai, clock = make(recheck=False)
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    [card] = fake.sent()
+    source.push(order(102, "Район Лимассол", date=NOW + 40))
+    step(live, clock)
+    edit(source, first, "Нужен сантехник в ванной")  # the AI would say no, but is not asked
+    step(live, clock)
+    assert ai.asked == [1, 2] and len(live.state.calls()) == 0
+    glued, edited = [p for m, p in fake.calls if m == "editMessageText"]
+    assert GLUED_HEAD in glued["text"] and "Район Лимассол" in glued["text"]
+    assert EDITED_HEAD in edited["text"] and "сантехник" in edited["text"]
+    assert "Район Лимассол" in edited["text"] and "<b>Плитка</b>" in edited["text"]
+    assert edited["reply_markup"] == card["reply_markup"]
+    assert len(fake.sent()) == 1
+    row = live.state.recent(1)[0]
+    assert row["reason"] == "sent" and row["edits"] == 2
+    source.delete(10, [101, 102])  # deletions cost nothing and still work
+    step(live, clock)
+    assert live.state.recent(1)[0]["deleted"] == 1
+
+
+def test_without_rechecks_an_edit_of_a_dropped_message_changes_nothing():
+    live, source, fake, ai, clock = make(recheck=False)
+    first = order(101, "Ищу сантехника, течёт кран")
+    source.push(first)
+    step(live, clock)
+    edit(source, first, "Ищу сантехника, и ещё положить плитку")
+    step(live, clock)
+    assert ai.asked == [1, 2] and fake.sent() == []
+
+
+def test_without_rechecks_the_next_message_after_a_dropped_one_is_checked_once():
+    """«Здравствуйте», then the order itself: the order must not be lost."""
+    live, source, fake, ai, clock = make(recheck=False)
+    source.push(order(101, "Всем здравствуйте, соседи"))
+    step(live, clock)
+    source.push(order(102, "Нужна плитка в ванной", date=NOW + 20))
+    step(live, clock)
+    assert ai.asked == [1, 1, 2] and len(fake.sent()) == 1
+    assert len(live.state.recent(5)) == 2
 
 
 def test_continuation_after_the_window_is_a_new_message():

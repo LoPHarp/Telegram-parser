@@ -276,6 +276,8 @@ class Live:
         row = self.state.last_entry_of(run.config.id, m.chat_id, m.author_id, m.date - window)
         if row is None or row["corrected"] or row["reason"] == "service":
             return None
+        if not self.config.recheck_changes and row["reason"] not in ("sent", "pending_ai"):
+            return None  # checked and dropped for good; this one gets its own check
         old = Group.unpack(row["payload"])
         if old.first.topic_id != m.topic_id or max(old.msg_ids) >= m.msg_id:
             return None
@@ -294,6 +296,10 @@ class Live:
             self.state.commit()
             return
         card = self.state.card_of(row["id"], run.config.id)
+        if not self.config.recheck_changes:
+            if row["reason"] == "sent":  # an order stays one, its card gets the new text
+                await self._refresh_free(run, row, group, kind, card)
+            return
         try:
             decision = await run.pipeline.redo(group, row, kind)
         except AIConfigError as e:
@@ -324,6 +330,19 @@ class Live:
         except BotError as e:
             self.on_event("problem", ("bot", (run.config.id, e)))
             self.say(f"Бот не смог обновить карточку: {e}")
+        self.state.commit()
+
+    async def _refresh_free(self, run: BotRun, row, group: Group, kind: str, card) -> None:
+        """Rechecks are off: the card follows the message, the AI's answers stay as they were."""
+        values = run.pipeline.keep(group, row, kind)
+        self._watch(group, "sent")
+        if card and not card["deleted"]:
+            try:
+                await run.outbox.refresh(card["id"], group, card["title"], values,
+                                         GLUED_HEAD if kind == "glue" else EDITED_HEAD)
+            except BotError as e:
+                self.on_event("problem", ("bot", (run.config.id, e)))
+                self.say(f"Бот не смог обновить карточку: {e}")
         self.state.commit()
 
     def _rows_of(self, chat_id: int | None, msg_id: int) -> list:

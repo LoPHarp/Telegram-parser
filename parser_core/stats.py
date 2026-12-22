@@ -187,6 +187,8 @@ def rechecks(changes, calls) -> dict:
             result["deleted"] += 1
             continue
         result["glued" if c["kind"] == "glue" else "edited"] += 1
+        if c["from_block"] is None:
+            continue  # rechecks are off: only the card's text changed, nobody was asked
         case = result["cases"][_case(c)]
         case["count"] += 1
         if c["after"] == "sent":

@@ -555,6 +555,19 @@ def test_cross_without_tray_quits(make):
     assert asked == [True]
 
 
+def test_recheck_switch_and_continuation_time(make):
+    window, engine = make()
+    window.open_settings("ai")
+    wait(200)
+    page = window.settings
+    assert not page.recheck.toggle.isChecked() and page.window_minutes.value() == 5
+    page.recheck.toggle.toggle()
+    page.window_minutes.setValue(12)
+    wait(900)
+    assert engine.values["recheck_changes"] is True
+    assert engine.values["splice_max_seconds"] == 720
+
+
 # the demo, but it says when its window is up and Ctrl+C is being listened for
 DEMO = """
 import sys
@@ -641,7 +654,8 @@ def test_cache_page_gives_advice_and_prices_are_edited(make):
     wait(400)
     settings = window.settings
     assert window.stack.currentWidget() is settings
-    edits = [w for w in settings.sections["ai"].findChildren(QLineEdit) if w.isVisible()]
+    edits = [w for w in settings.sections["ai"].findChildren(QLineEdit)
+             if w.isVisible() and w.objectName() != "qt_spinbox_lineedit"]
     assert edits and edits[0].text() == "0.1"  # Haiku's input price
     edits[0].setText("0,2")
     save = [b for b in settings.sections["ai"].findChildren(QPushButton)

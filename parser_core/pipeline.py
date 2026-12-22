@@ -5,7 +5,8 @@ import time
 from dataclasses import asdict, dataclass
 
 from .ai import AI, AIUnavailable
-from .blocks import Answer, Block, answer_values, message_values, passes, render_prompt, title_of
+from .blocks import (Answer, Block, answer_values, as_text, message_values, passes,
+                     render_prompt, title_of)
 from .config import BotConfig
 from .filters import Filters
 from .models import Group
@@ -108,6 +109,22 @@ class Pipeline:
                                   row["reason"], decision.reason, decision.from_block)
         self.state.track(self.config.id, group, row["id"])
         return decision
+
+    def keep(self, group: Group, row, kind: str) -> dict[str, str]:
+        """An order's text changed, but the AI is not asked: only the text is replaced.
+
+        Returns the blocks' earlier answers for the card's marks.
+        """
+        self.state.rewrite(row["id"], group, row["reason"], row["detail"], row["verdict"])
+        self.state.track(self.config.id, group, row["id"])
+        self.state.add_change(int(self.clock()), self.config.id, row["id"], kind,
+                              row["reason"], row["reason"])  # no block: nothing was asked
+        values = {}
+        for number, step in enumerate(json.loads(row["verdict"] or "[]"), 1):
+            values[f"ответ блока {number}"] = step["answer"]
+            for name, value in (step.get("fields") or {}).items():
+                values[f"блок {number}: {name}"] = as_text(value)
+        return values
 
     def _resume_point(self, row) -> int | None:
         """From which block (counting from 0) to ask again; None: the whole funnel."""

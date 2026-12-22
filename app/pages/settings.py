@@ -1,10 +1,11 @@
 """General settings, the same for all bots: behind the gear at the top."""
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -133,6 +134,11 @@ class SettingsPage(Page):
         self.account_name.setText(data["account"] or "Аккаунт подключён")
         self.awake.toggle.set_quietly(data["keep_awake"])
         self.watch.toggle.set_quietly(data["watch_changes"])
+        if not self._window_timer.isActive():  # not while a new number is being typed
+            self.window_minutes.blockSignals(True)
+            self.window_minutes.setValue(round(data["splice_max_seconds"] / 60))
+            self.window_minutes.blockSignals(False)
+        self.recheck.toggle.set_quietly(data["recheck_changes"])
         self.auto.toggle.set_quietly(self.autostart.enabled())
         self.auto.toggle.setEnabled(self.autostart.supported)
         self._show_black(data["blacklist"])
@@ -177,11 +183,28 @@ class SettingsPage(Page):
             "Цены в долларах за миллион токенов; если Anthropic их поменяет, исправьте здесь.")
         self.watch = ToggleRow(
             "Следить за правками и удалениями",
-            "Если автор исправит сообщение, его проверят ещё раз и обновят карточку. "
-            "Если удалит, карточка получит красную пометку. Переключатель срабатывает при "
-            "следующем подключении к Telegram.")
+            "Если автор исправит заказ, карточка обновится. Если удалит, карточка получит "
+            "красную пометку. Переключатель срабатывает при следующем подключении к Telegram.")
         self.watch.changed.connect(lambda on: self._save(watch_changes=on))
         box.addWidget(self.watch)
+        self.recheck = ToggleRow(
+            "Проверять изменённые сообщения повторно",
+            "Выключено: нейросеть смотрит каждое сообщение один раз, правки попадают в карточку "
+            "бесплатно. Включено: после каждой правки или дописанного сообщения нейросеть "
+            "спрашивают заново, и каждый раз это стоит денег.")
+        self.recheck.changed.connect(lambda on: self._save(recheck_changes=on))
+        box.addWidget(self.recheck)
+        self.window_minutes = QSpinBox(minimum=1, maximum=60, suffix=" мин")
+        self.window_minutes.setFixedWidth(120)
+        self._window_timer = QTimer(self, singleShot=True, interval=600)
+        self._window_timer.timeout.connect(
+            lambda: self._save(splice_max_seconds=self.window_minutes.value() * 60))
+        self.window_minutes.valueChanged.connect(lambda _: self._window_timer.start())
+        box.addLayout(row(label("Дописанное считать продолжением заказа в течение", "text"),
+                          self.window_minutes, None))
+        box.addWidget(label("Время идёт от первого сообщения автора. Ждать программа не будет: "
+                            "заказ приходит сразу, а дописанное добавляется в его карточку.",
+                            "muted", wrap=True))
         box.addWidget(label("Цены", "section"))
         self.price_grid = QGridLayout()
         self.price_grid.setHorizontalSpacing(14)

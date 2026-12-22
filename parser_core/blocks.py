@@ -118,11 +118,11 @@ def answer_values(number: int, block: Block, answer: Answer) -> dict[str, str]:
     values = {f"ответ блока {number}": answer.text}
     for f in block.fields if block.use_fields else ():
         value = (answer.data or {}).get(f.name)
-        values[f"блок {number}: {f.name}"] = _as_text(value)
+        values[f"блок {number}: {f.name}"] = as_text(value)
     return values
 
 
-def _as_text(value) -> str:
+def as_text(value) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -194,7 +194,7 @@ def schema(block: Block) -> tuple[dict, dict[str, str]]:
 def read_answer(block: Block, raw: dict) -> Answer:
     _, names = schema(block)
     data = {names[key]: raw.get(key) for key in names}
-    text = "\n".join(f"{name}: {_as_text(value) or MISSING}" for name, value in data.items())
+    text = "\n".join(f"{name}: {as_text(value) or MISSING}" for name, value in data.items())
     return Answer(text=text, data=data)
 
 
@@ -218,7 +218,7 @@ def passes(block: Block, answer: Answer) -> tuple[bool, str]:
             continue  # the field was removed: nothing to check
         value = (answer.data or {}).get(c.field)
         if not _holds(kinds[c.field], c, value):
-            return False, f"{c.field}: {_as_text(value) or MISSING}"
+            return False, f"{c.field}: {as_text(value) or MISSING}"
     return True, ""
 
 
@@ -234,7 +234,7 @@ def _holds(kind: str, c: Condition, value) -> bool:
         except (TypeError, ValueError):
             return False
         return number >= limit if c.op == "ge" else number <= limit
-    text = _as_text(value).strip().lower()
+    text = as_text(value).strip().lower()
     if c.op == "in":
         return text in {o.strip().lower() for o in c.value.split(",") if o.strip()}
     if c.op == "has":
@@ -317,8 +317,8 @@ def title_of(answers: list[tuple[Block, Answer]], text: str) -> str:
     """The card's title: a field called «заголовок» if some block wrote one."""
     for block, answer in reversed(answers):
         for name, value in (answer.data or {}).items():
-            if name.strip().lower() == "заголовок" and _as_text(value).strip():
-                return _as_text(value).strip()
+            if name.strip().lower() == "заголовок" and as_text(value).strip():
+                return as_text(value).strip()
     words = " ".join(text.split())
     return words[:57] + "…" if len(words) > 58 else words
 

@@ -50,7 +50,8 @@ class DemoEngine:
         self.emit, self.ready = emit, ready
         self.status, self.problem = "working", ""
         self.values = {"keep_awake": True, "account": "Бригада", "has_key": True,
-                       "watch_changes": True,
+                       "watch_changes": True, "recheck_changes": False,
+                       "splice_max_seconds": 300,
                        "blacklist": [("user1", "Мастер на час 24/7"), ("user2", "Ремонт Люкс")]}
         self.bots = [_bot("a", "Заказы", {0, 1, 2, 7}, 128, read=48_312),
                      _bot("b", "Крупные объекты", {0, 4}, 1_204, read=1_204_517),

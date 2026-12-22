@@ -92,6 +92,8 @@ class Config:
     api_hash: str = ""
     keep_awake: bool = True  # do not let the computer fall asleep
     watch_changes: bool = True  # follow edits and deletions of the messages
+    # ask the AI again when a message was edited or continued: each time costs money
+    recheck_changes: bool = False
     # USD per million tokens by model: see ai.DEFAULT_PRICES; empty means those
     model_prices: dict[str, dict[str, float]] = field(default_factory=dict)
     account_name: str = ""  # the reading account, shown at the top of the window

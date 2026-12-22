@@ -681,12 +681,17 @@ class Engine:
                           for r in self.state.blocked()],
             "has_key": bool(self.secrets.get(KEYRING_API_KEY)),
             "watch_changes": self.config.watch_changes,
+            "recheck_changes": self.config.recheck_changes,
+            "splice_max_seconds": self.config.splice_max_seconds,
         }
 
     async def update(self, values: dict) -> None:
         """Saves general settings."""
-        if unknown := set(values) - {"keep_awake", "watch_changes"}:
+        if unknown := set(values) - {"keep_awake", "watch_changes", "recheck_changes",
+                                     "splice_max_seconds"}:
             raise ValueError(f"not a general setting: {', '.join(sorted(unknown))}")
+        if not 60 <= values.get("splice_max_seconds", 60) <= 3600:
+            raise UserError("Время для дописанных сообщений: от 1 до 60 минут.")
         update_config(self.config_path, **values)
         for name, value in values.items():
             setattr(self.config, name, value)
