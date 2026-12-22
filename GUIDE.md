@@ -1,118 +1,121 @@
-# Telegram парсер: полная инструкция
+**English** · [Русский](GUIDE.ru.md) · [Українська](GUIDE.uk.md) · [Ελληνικά](GUIDE.el.md)
 
-Здесь описано всё: что делает программа, как её поставить, что означает каждая кнопка и что делать, если не работает. Читать целиком не обязательно.
+# Telegram parser: the full guide
 
-Что изменилось в последнем обновлении, написано [на главной странице](README.md#что-нового-в-обновлении).
+Everything is described here: what the program does, how to install it, what each button means and what to do when something does not work. You do not have to read it all.
 
-## Не хочется читать? Отдайте этот файл ИИ
+What changed in the latest update is written [on the main page](README.md#whats-new).
 
-1. Скачайте файл: откройте [GUIDE.md](https://github.com/LoPHarp/Telegram-parser/blob/main/GUIDE.md) на GitHub и нажмите кнопку скачивания справа над текстом.
-2. Прикрепите его к чату с любым ИИ-помощником: ChatGPT, Claude, Gemini или другим.
-3. Вставьте этот текст и допишите свой вопрос:
+## Don’t feel like reading? Give this file to an AI
+
+1. Download the file: open [GUIDE.md](https://github.com/LoPHarp/Telegram-parser/blob/main/GUIDE.md) on GitHub and press the download button above the text on the right.
+2. Attach it to a chat with any AI assistant: ChatGPT, Claude, Gemini or another one.
+3. Paste this text and add your question:
 
 ```text
-Я прикрепил инструкцию к программе «Telegram парсер». Помоги мне с ней разобраться.
-Объясняй простыми словами и веди по одному шагу: дал шаг, дождался моего ответа, дал следующий.
-Опирайся на инструкцию. Если ответа в ней нет, так и скажи, не придумывай кнопки и настройки.
-Моя система: (Windows или Linux).
-Мой вопрос: 
+I have attached the guide to a program called “Telegram parser”. Help me with it.
+Explain in plain words and go one step at a time: give a step, wait for my answer, give the next one.
+Rely on the guide. If the answer is not in it, say so, do not invent buttons or settings.
+My system: (Windows or Linux).
+My question: 
 ```
 
 > [!WARNING]
-> Никогда не вставляйте в чат с ИИ `api_hash`, ключ Anthropic, токен бота, пароль и QR-код входа. Для помощи они не нужны. На скриншотах их тоже закрывайте.
+> Never paste your `api_hash`, Anthropic key, bot token, password or login QR code into a chat with an AI. They are not needed to help you. Cover them on screenshots too.
 
-**Примеры вопросов:** «Проведи меня по установке с нуля», «Напиши описание моей работы для блока „Подходит ли заказ“», «Заказы не приходят, помоги найти причину», «Как тратить меньше на нейросети?»
+**Questions you can ask:** “Take me through the installation from scratch”, “Write a description of my work for the ‘Does the lead suit us’ block”, “No leads arrive, help me find out why”, “How do I spend less on AI?”
 
 <details>
-<summary><b>Памятка для ИИ-помощника</b></summary>
+<summary><b>Notes for the AI assistant</b></summary>
 
-- Сначала узнай операционную систему и на каком шаге человек остановился. Давай по одному шагу и проверяй результат.
-- Названия кнопок и разделов бери из этого файла дословно. Интерфейс программы на русском.
-- Не проси прислать `api_hash`, ключ Anthropic, токен бота, пароль, QR-код или файл `config.json`. Если человек прислал секрет сам, посоветуй его заменить: ключ на сайте Anthropic, токен через @BotFather.
-- Не советуй удалять папку с данными, пока не сделана её копия: в ней журнал и настройки.
-- Если заказы не приходят, иди по разделу [Заказы не приходят](#заказы-не-приходят) сверху вниз.
-- Прежде чем советовать платное действие (дорогая модель, повторная проверка, перепроверка за дни), предупреди о расходах.
-- Чего нет в файле, того не утверждай. Код открыт, в нём можно проверить.
+- First find out the operating system and the step the person is stuck on. Give one step at a time and check the result.
+- Take the names of buttons and sections from this file word for word. The interface is in English, Russian, Ukrainian or Greek; the guide exists in the same four languages. If the person’s window is in another language, ask them to switch it at the top of the window or use the guide in that language.
+- Do not ask for `api_hash`, the Anthropic key, a bot token, a password, a QR code or the `config.json` file. If the person has sent a secret anyway, advise them to replace it: the key on the Anthropic site, the token through @BotFather.
+- Do not advise deleting the data folder before a copy of it has been made: it holds the journal and the settings.
+- If no leads arrive, go through [No leads arrive](#no-leads-arrive) from top to bottom.
+- Before you suggest anything that costs money (an expensive model, checking changed messages again, checking past days), warn about the cost.
+- Do not claim anything that is not in the file. The code is open and can be checked.
 
 </details>
 
-## Содержание
+## Contents
 
-- [Коротко о программе](#коротко-о-программе)
-- [Словарик](#словарик)
-- [Что понадобится](#что-понадобится)
-- [Установка](#установка)
-- [Первый запуск](#первый-запуск)
-- [Главное окно](#главное-окно)
-- [Схема: шесть разделов](#схема-шесть-разделов)
-- [Как научить программу отбирать точнее](#как-научить-программу-отбирать-точнее)
-- [Сколько это стоит](#сколько-это-стоит)
-- [Общие настройки](#общие-настройки)
-- [Заказы не приходят](#заказы-не-приходят)
-- [Сообщения об ошибках](#сообщения-об-ошибках)
-- [Частые вопросы](#частые-вопросы)
-- [Где лежат данные](#где-лежат-данные)
-- [Обновление, перенос и удаление](#обновление-перенос-и-удаление)
-- [Для разработчиков](#для-разработчиков)
+- [The program in short](#the-program-in-short)
+- [Glossary](#glossary)
+- [What you will need](#what-you-will-need)
+- [Installation](#installation)
+- [First start](#first-start)
+- [The main window](#the-main-window)
+- [A flow: six sections](#a-flow-six-sections)
+- [How to teach the program to choose better](#how-to-teach-the-program-to-choose-better)
+- [What it costs](#what-it-costs)
+- [General settings](#general-settings)
+- [No leads arrive](#no-leads-arrive)
+- [Error messages](#error-messages)
+- [Common questions](#common-questions)
+- [Where the data is kept](#where-the-data-is-kept)
+- [Updating, moving and removing](#updating-moving-and-removing)
+- [For developers](#for-developers)
 
-## Коротко о программе
+## The program in short
 
-Программа работает на вашем компьютере и читает Telegram-чаты, в которых вы состоите. Из потока сообщений она выбирает те, где человек ищет исполнителя, и присылает их вам карточкой через вашего бота.
+The program runs on your computer and reads the Telegram chats you are a member of. From the stream of messages it picks the ones where somebody is looking for a contractor, and sends them to you as a card through your own bot.
 
-Путь каждого сообщения:
+The path of every message:
 
-1. **Фильтры, бесплатно.** Убирают ботов, короткие сообщения, повторы и рекламу.
-2. **Быстрая нейросеть, дёшево.** Отвечает на один вопрос: человек ищет исполнителя?
-3. **Умная нейросеть, дороже.** Решает, подходит ли заказ вам, и пишет заголовок.
-4. **Карточка.** Приходит в Telegram с текстом, автором, чатом и ссылками.
+1. **Filters, free.** They remove bots, short messages, repeats and adverts.
+2. **A fast AI, cheap.** It answers one question: is this person looking for a contractor?
+3. **A smart AI, more expensive.** It decides whether the lead suits you and writes a title.
+4. **A card.** It arrives in Telegram with the text, the author, the chat and links.
 
-Всё, что отсеялось, остаётся в журнале с причиной. Ничего не пропадает молча.
+Everything that was dropped stays in the journal with the reason. Nothing disappears silently.
 
-По умолчанию программа настроена на ремонт и стройку, но задания для нейросетей можно переписать под любые услуги.
+By default the program is set up for renovation and building work, but the tasks for the AI can be rewritten for any service.
 
-**Чего программа не делает:** не пишет людям от вашего имени, не вступает в чаты, не отмечает сообщения прочитанными.
+**What the program does not do:** it does not write to people on your behalf, does not join chats, does not mark messages as read.
 
-## Словарик
+## Glossary
 
-| Слово | Что это |
+| Word | What it is |
 |---|---|
-| **Схема** | Набор настроек: какие чаты слушать, как отбирать, куда присылать. Схем может быть сколько угодно |
-| **Карточка** | Сообщение от бота с найденным заказом |
-| **Бот** | Ваш собственный бот в Telegram. Он только доставляет карточки |
-| **Читающий аккаунт** | Обычный аккаунт Telegram, под которым вы вошли в программу. Она видит только его чаты |
-| **Блок** | Один вопрос к одной нейросети. Блоки идут цепочкой |
-| **Метка** | Место для подстановки в задании, например `{{текст}}`. Программа вставит туда текст сообщения |
-| **Журнал** | Список всех прочитанных сообщений и решений по ним |
-| **Токен бота** | Длинный код от @BotFather, пароль от бота |
-| **Токены нейросети** | Кусочки текста, за которые берут деньги. К токену бота отношения не имеют |
-| **Кэш** | Запоминание одинакового начала запроса, чтобы не платить за него каждый раз полностью |
+| **Flow** | A set of settings: which chats to listen to, how to choose, where to send. You can have any number of flows |
+| **Card** | A message from the bot with a lead it has found |
+| **Lead** | A message from a person who needs a job done |
+| **Bot** | Your own bot in Telegram. It only delivers the cards |
+| **Reading account** | The ordinary Telegram account you signed in to the program with. The program sees only its chats |
+| **Block** | One question to one AI model. Blocks go one after another in a chain |
+| **Mark** | A place in the task that gets filled in, for example `{{text}}`. The program puts the text of the message there |
+| **Journal** | A list of all the messages read and the decisions made |
+| **Bot token** | A long code from @BotFather, the password to the bot |
+| **AI tokens** | Small pieces of text you pay for. They have nothing to do with the bot token |
+| **Cache** | Remembering the identical start of a request, so you do not pay for it in full every time |
 
-## Что понадобится
+## What you will need
 
-| Что | Где взять | Сколько стоит |
+| What | Where to get it | Cost |
 |---|---|---|
-| Компьютер с Windows 10/11 или Linux | | |
-| Python 3.13 | [python.org](https://www.python.org/downloads/) | бесплатно |
-| Аккаунт Telegram, который состоит в нужных чатах | | бесплатно |
-| `api_id` и `api_hash` | [my.telegram.org](https://my.telegram.org) | бесплатно |
-| Бот в Telegram | [@BotFather](https://t.me/BotFather) | бесплатно |
-| Ключ Anthropic и деньги на счёте | [platform.claude.com](https://platform.claude.com) | платно, по расходу |
+| A computer with Windows 10/11 or Linux | | |
+| Python 3.13 | [python.org](https://www.python.org/downloads/) | free |
+| A Telegram account that is a member of the chats you need | | free |
+| `api_id` and `api_hash` | [my.telegram.org](https://my.telegram.org) | free |
+| A Telegram bot | [@BotFather](https://t.me/BotFather) | free |
+| An Anthropic key and money on the account | [platform.claude.com](https://platform.claude.com) | paid, by use |
 
-Чтобы заказы приходили постоянно, компьютер должен быть включён и подключён к интернету.
+For leads to arrive all the time, the computer must be on and connected to the internet.
 
 > [!NOTE]
-> Программа входит в Telegram как ещё одно устройство. Telegram может ограничить аккаунт, если решит, что им пользуются не по правилам. Программа только читает и делает паузы между запросами, но гарантий никто не даст. Если переживаете, используйте отдельный аккаунт.
+> The program signs in to Telegram as one more device. Telegram may restrict an account if it decides the account is being used against the rules. The program only reads and pauses between requests, but nobody can give you a guarantee. If this worries you, use a separate account.
 
-## Установка
+## Installation
 
-Сначала можно просто посмотреть: команда с `app.demo` откроет окно с выдуманными данными. Ничего настраивать не надо, деньги не тратятся.
+You can simply have a look first: the command with `app.demo` opens a window with made-up data. There is nothing to set up and no money is spent.
 
 ### Windows
 
-1. Установите Python с [python.org](https://www.python.org/downloads/). В первом окне установщика поставьте галочку **Add python.exe to PATH**.
-2. На странице [проекта](https://github.com/LoPHarp/Telegram-parser) нажмите **Code → Download ZIP** и распакуйте архив, например в «Документы».
-3. Откройте распакованную папку, щёлкните по строке адреса, напишите `cmd` и нажмите Enter. Откроется чёрное окно.
-4. Выполните по очереди:
+1. Install Python from [python.org](https://www.python.org/downloads/). In the first window of the installer tick **Add python.exe to PATH**.
+2. On the [project page](https://github.com/LoPHarp/Telegram-parser) press **Code → Download ZIP** and unpack the archive, for example into Documents.
+3. Open the unpacked folder, click the address bar, type `cmd` and press Enter. A black window opens.
+4. Run these one by one:
 
 ```bat
 python -m venv .venv
@@ -120,7 +123,7 @@ python -m venv .venv
 .venv\Scripts\python -m app.demo
 ```
 
-5. Понравилось? Закройте демо и запустите настоящую программу:
+5. Do you like it? Close the demo and start the real program:
 
 ```bat
 .venv\Scripts\python -m app
@@ -133,364 +136,372 @@ git clone https://github.com/LoPHarp/Telegram-parser.git
 cd Telegram-parser
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m app.demo   # посмотреть на выдуманных данных
-.venv/bin/python -m app        # запустить по-настоящему
+.venv/bin/python -m app.demo   # look at it with made-up data
+.venv/bin/python -m app        # run it for real
 ```
 
-Если на Ubuntu или Debian не создаётся `.venv`, поставьте пакет `python3-venv`. Для хранения паролей нужна связка ключей системы: GNOME Keyring или KWallet. В обычных рабочих столах она уже есть.
+If `.venv` is not created on Ubuntu or Debian, install the `python3-venv` package. Passwords are kept in the system keyring: GNOME Keyring or KWallet. Ordinary desktops already have one.
 
-### Запуск в следующие разы
+### Starting it next time
 
-Установка нужна один раз. Дальше откройте ту же папку и выполните только последнюю команду, `python -m app` из `.venv`.
+Installation is needed only once. After that open the same folder and run just the last command, `python -m app` from `.venv`.
 
-## Первый запуск
+## First start
 
-Откроется мастер. Если закрыть его на середине, в следующий раз он продолжит с незаконченного шага.
+A wizard opens. If you close it halfway, next time it goes on from the unfinished step. On the first screen you can choose the language: the button is in the top right corner.
 
-### Шаг 1. Данные для Telegram
+### Step 1. Telegram access data
 
-1. Нажмите **Открыть my.telegram.org** и войдите по номеру телефона. Код придёт в сам Telegram, не в СМС.
-2. Откройте **API development tools**. Если просят создать приложение, название может быть любым.
-3. Скопируйте `api_id` (число) и `api_hash` (32 буквы и цифры) в программу.
+1. Press **Open my.telegram.org** and sign in with your phone number. The code comes to Telegram itself, not by SMS.
+2. Open **API development tools**. If you are asked to create an application, any name will do.
+3. Copy `api_id` (a number) and `api_hash` (32 letters and digits) into the program.
 
-Это не пароль от аккаунта, но показывать эти данные никому не нужно.
+This is not the password to your account, but nobody needs to see it.
 
-### Шаг 2. Вход в Telegram
+### Step 2. Signing in to Telegram
 
-1. На телефоне: **Настройки → Устройства → Подключить устройство**.
-2. Наведите камеру на код в окне. Код обновляется сам.
-3. Если на аккаунте есть облачный пароль, программа его спросит.
+1. On your phone: **Settings → Devices → Link Desktop Device**.
+2. Point the camera at the code in the window. The code refreshes by itself.
+3. If the account has a cloud password, the program will ask for it.
 
-В списке устройств Telegram появится новое. Через этот список программу можно в любой момент отключить.
+A new device appears in Telegram’s list of devices. From that list you can disconnect the program at any time.
 
-### Шаг 3. Ключ Anthropic
+### Step 3. Anthropic key
 
-1. Нажмите **Открыть сайт Anthropic**, зарегистрируйтесь и пополните счёт. Для начала хватит минимальной суммы.
-2. Создайте ключ, скопируйте его целиком и вставьте в программу. Сайт показывает ключ один раз.
-3. Нажмите **Проверить и сохранить**.
+1. Press **Open the Anthropic website**, sign up and add money to the account. The minimum amount is enough to begin with.
+2. Create a key, copy the whole of it and paste it into the program. The site shows a key only once.
+3. Press **Check and save**.
 
-Подписка на чат Claude сюда не подходит: нужен отдельный счёт для API.
+A subscription to the Claude chat does not work here: you need a separate API account.
 
-### Шаг 4. Первая схема
+### Step 4. The first flow
 
-Придумайте название, например «Заказы». Потом его можно поменять.
+Think of a name, for example “Leads”. You can change it later.
 
-### Шаг 5. Куда присылать заказы
+### Step 5. Where to send leads
 
-1. Откройте [@BotFather](https://t.me/BotFather), отправьте `/newbot`, придумайте имя и адрес, который заканчивается на `bot`.
-2. Скопируйте токен из ответа и вставьте в программу.
-3. Откройте своего бота и нажмите **Старт**.
-4. Программа увидит сообщение и спросит, слать ли заказы сюда. Нажмите **Да, слать сюда**.
+1. Open [@BotFather](https://t.me/BotFather), send `/newbot`, think of a name and an address that ends in `bot`.
+2. Copy the token from the answer and paste it into the program.
+3. Open your bot and press **Start**.
+4. The program sees the message and asks whether to send leads there. Press **Yes, send here**.
 
-**Чтобы заказы видела вся команда**, добавьте бота в группу и напишите там `@имя_вашего_бота привет`. Если в группе есть темы, пишите в нужной теме: карточки будут приходить именно в неё.
+**To let the whole team see the leads**, add the bot to a group and write there `@your_bot_name hello`. If the group has topics, write in the right one: the cards will arrive in that topic.
 
-### Шаг 6. Где искать заказы
+### Step 6. Where to look for leads
 
-Включите нужные чаты. Есть поиск. В списке только группы и каналы, в которых состоит аккаунт. Вступили в новый чат? Нажмите **Обновить список**.
+Turn on the chats you need. There is a search. The list holds only the groups and channels the account is a member of. Joined a new chat? Press **Refresh the list**.
 
-### Готово
+### Done
 
-Осталось решить, запускать ли программу вместе с Windows и разрешать ли компьютеру засыпать. Нажмите **Начать работу**.
+What is left is to decide whether to start the program with Windows and whether the computer may fall asleep. Press **Start working**.
 
 > [!IMPORTANT]
-> Теперь опишите, какую работу вы берёте: **схема → Нейросети → «Подходит ли заказ»**. Пока описания нет, программа присылает любое сообщение, где кто-то ищет исполнителя. Как написать, [показано ниже](#как-научить-программу-отбирать-точнее).
+> Now describe the work you take: **the flow → AI blocks → “Does the lead suit us”**. Until there is a description, the program sends every message where somebody is looking for a contractor. How to write it is [shown below](#how-to-teach-the-program-to-choose-better).
 
-**История чата при подключении не разбирается**: программа начинает с новых сообщений. Чтобы посмотреть прошлые дни, используйте [перепроверку](#настройки).
+**The history of a chat is not read when you connect it**: the program begins with new messages. To look at past days, use [checking again](#settings).
 
-## Главное окно
+## The main window
 
-**Вверху справа** кнопка **Статистика**, состояние подключения и шестерёнка общих настроек.
+**At the top right** there are the language, the **Statistics** button, the state of the connection and the cog wheel of the general settings.
 
-| Надпись | Что значит |
+**The language** (EN, RU, UK or EL) is switched at once, without a restart. The window, the cards in Telegram and the reasons in the journal are shown in the chosen language. The tasks of the AI blocks and the names of the flows stay as you wrote them.
+
+| State | What it means |
 |---|---|
-| Подключено | Всё работает |
-| Ни одна схема не работает | Все схемы выключены или недонастроены |
-| Подключаюсь к Telegram… | Подождите несколько секунд |
-| Нет связи с Telegram | Проверьте интернет, программа попробует снова сама |
-| Вход в Telegram слетел | Нажмите на надпись и войдите заново |
-| Настройка не закончена | Нажмите на надпись, откроется мастер |
+| Connected | Everything works |
+| No flow is running | All flows are off or not set up yet |
+| Connecting to Telegram… | Wait a few seconds |
+| No connection to Telegram | Check the internet, the program will try again by itself |
+| Telegram sign-in lost: sign in again | Press the words and sign in again |
+| Setup is not finished | Press the words, the wizard opens |
 
-**Карточки схем** показывают, сколько заказов отправлено, сколько чатов подключено и сколько сообщений обработано. Переключатель включает и выключает схему. Выключенная не получает сообщений и не тратит деньги.
+**The cards of the flows** show how many leads were sent, how many chats are connected and how many messages were processed. The switch turns a flow on and off. A flow that is off receives no messages and spends no money.
 
-**Крестик не закрывает программу**, если в системе есть значки у часов: окно прячется туда, а работа продолжается. Чтобы выйти, нажмите на значок правой кнопкой и выберите **Выйти**.
+**The background is alive.** When a message arrives, it flies into its flow. A lead is bronze: the card lights up and its counter goes up. While the window is minimised or behind other windows, nothing is drawn. You can turn it off: **cog wheel → Computer → Animations**.
 
-## Схема: шесть разделов
+**The cross does not close the program** if your system has icons near the clock: the window hides there and the work goes on. To quit, right-click the icon and choose **Quit**.
 
-Нажмите на карточку схемы, слева появится меню.
+## A flow: six sections
 
-### Каналы
+Click the card of a flow, and a menu appears on the left.
 
-Чаты и каналы, которые слушает схема. В группе с темами можно выбрать отдельные темы. Если не выбрана ни одна, читаются все.
+### Chats
 
-### Фильтры
+The chats and channels the flow listens to. In a group with topics you can choose separate topics. If none is chosen, all of them are read.
 
-Бесплатные проверки до нейросетей. Чем больше они отсеют, тем меньше расходы.
+### Filters
 
-| Фильтр | Что делает | По умолчанию |
+Free checks before the AI. The more they drop, the less you spend.
+
+| Filter | What it does | By default |
 |---|---|---|
-| Сообщения ботов | Пропускает мимо то, что пишут боты | включён |
-| Короткие сообщения | Отсеивает тексты короче заданного | включён, 10 символов |
-| Дубли | Один и тот же текст из разных чатов присылает один раз за сутки | включён |
-| Реклама | Отсеивает «предлагаем», «скидки», от трёх ссылок или от двух телефонов | включён |
-| Слова → Искать | Проверяет только сообщения со словами из списка | **выключен** |
-| Слова → Игнорировать | Сразу отсеивает сообщения со словами из списка | список пуст |
+| Messages from bots | Skips what bots write | on |
+| Short messages | Drops texts shorter than the limit | on, 10 characters |
+| Duplicates | Sends the same text from different chats once a day | on |
+| Advert | Drops “we offer”, “discounts”, three or more links, two or more phone numbers | on |
+| Words → Look for | Checks only messages with words from the list | **off** |
+| Words → Ignore | Drops messages with words from the list at once | the list is empty |
 
-Слово можно писать не целиком: «уборк» найдёт и «уборка», и «уборку». В списке «Игнорировать» слова до трёх букв ищутся только целиком, чтобы «кот» не отсеял «котёл».
+You can write part of a word: “clean” finds both “cleaner” and “cleaning”. In the “Ignore” list words of up to three letters are matched only as whole words, so that “car” does not drop “carpenter”.
 
-Фильтр **Искать** выключен намеренно. Он сильно экономит, но люди пишут заказы как угодно, и любое слово не из списка означает потерянный заказ.
+The **Look for** filter is off on purpose. It saves a lot, but people word their requests in every possible way, and any word that is not on the list means a lost lead. The built-in list holds Russian, Ukrainian and English words.
 
-### Нейросети
+### AI blocks
 
-Цепочка блоков. Сообщение идёт сверху вниз, и каждый блок может его остановить. Прошло все блоки, значит приходит карточка.
+A chain of blocks. A message goes from top to bottom, and each block can stop it. If it has passed them all, a card arrives.
 
-В новой схеме два блока:
+A new flow has two blocks:
 
-| Блок | Нейросеть | Вопрос |
+| Block | Model | Question |
 |---|---|---|
-| Ищет исполнителя? | Haiku, быстрая и дешёвая | Человек ищет, кто сделает работу? |
-| Подходит ли заказ | Sonnet, умнее и дороже | Подходит ли это нам? Ещё пишет заголовок, вид работ, район, бюджет |
+| Looking for a contractor? | Haiku, fast and cheap | Is the person looking for somebody to do a job? |
+| Does the lead suit us | Sonnet, smarter and more expensive | Does it suit us? It also writes the title, the kind of work, the area, the budget |
 
-Что есть внутри блока:
+What a block has inside:
 
-- **Название.** Только для вас, оно видно в журнале.
-- **Нейросеть.** Haiku, Sonnet или Opus. Opus самая дорогая, для отбора сообщений обычно хватает первых двух.
-- **Кэш.** Экономит на одинаковом начале запроса. Можно оставить «сам решает».
-- **Задание для нейросети.** Обычный текст с метками. Справа видно, что именно уйдёт нейросети.
-- **Ответ по полям.** Нейросеть заполняет поля, например «заказ: да», «уверенность: 0.8». Без этого блок ничего не отсеивает.
-- **Пропускать дальше, только если.** Условия по полям. Должны выполняться все.
+- **Name.** Just for you, it is shown in the journal.
+- **AI model.** Haiku, Sonnet or Opus. Opus is the most expensive, the first two are usually enough for sorting messages.
+- **Cache.** Saves on the identical start of a request. You can leave it on automatic.
+- **Task for the AI.** Ordinary text with marks. On the right you see exactly what the AI will receive.
+- **The answer by fields.** The AI fills in fields, for example “lead: yes”, “confidence: 0.8”. Without them the block drops nothing.
+- **Let through only if.** Conditions on the fields. All of them must be met.
 
-Метки сообщения: `{{текст}}`, `{{автор}}`, `{{ник автора}}`, `{{чат}}`, `{{время}}`, `{{ссылка на сообщение}}`, `{{ссылка на автора}}`, `{{есть фото}}`, `{{примеры отметок}}`. Ответы прошлых блоков: `{{ответ блока 1}}` или одно поле, `{{блок 2: бюджет}}`.
+Marks of the message: `{{text}}`, `{{author}}`, `{{author username}}`, `{{chat}}`, `{{time}}`, `{{message link}}`, `{{author link}}`, `{{has photo}}`, `{{marked examples}}`. Answers of the earlier blocks: `{{answer of block 1}}` or one field, `{{block 2: budget}}`. Marks work in any of the four languages.
 
-В нейросеть уходит только то, что вставлено в задание. Нет метки `{{автор}}`, значит имя автора никуда не отправляется.
+Only what is put into the task goes to the AI. If there is no `{{author}}` mark, the author’s name is not sent anywhere.
 
-Порядок блоков меняется стрелками. Держите дешёвый блок первым, тогда дорогой смотрит только остаток.
+The order of the blocks is changed with the arrows. Keep the cheap block first, then the expensive one looks only at what is left.
 
-### Карточка
+### Card
 
-Как выглядит сообщение от бота. Справа пример.
+What the message from the bot looks like. There is an example on the right.
 
-- **Фото, гифки, файлы.** Фото до пяти штук. Файлы до 20 МБ. Видео не скачивается, его открывают по ссылке.
-- **Кнопки «Не заказ» и «Реклама».** По ним программа учится.
-- **Текст карточки.** Метки можно переставлять и удалять. Текст между `**` станет жирным. Строка, для которой ничего не нашлось, исчезнет сама.
+- **Photos, GIFs, files.** Up to five photos. Files of up to 20 MB. Videos are not downloaded, open them by the link.
+- **The “Not a lead” and “Advert” buttons.** The program learns from them.
+- **The text of the card.** You can move and delete the marks. Text between `**` becomes bold. A line for which nothing was found disappears by itself.
 
-### Журнал
+### Journal
 
-Все сообщения схемы: заказы и отсеянные, с причиной.
+All the messages of the flow: leads and dropped ones, with the reason.
 
-- **Показать целиком** раскрывает сообщение.
-- **Это был заказ** присылает карточку и запоминает пример. Нажимайте, когда программа ошиблась.
-- **Файлы журнала** открывает папку с файлами, где записано то же самое.
+- **Show in full** unfolds a message.
+- **This was a lead** sends the card and remembers the example. Press it when the program was wrong.
+- **Journal files** opens the folder with files that hold the same thing.
 
-| Причина | Что значит |
+| Reason | What it means |
 |---|---|
-| Служебное сообщение или бот | Пишет бот, это ваше сообщение или служебное уведомление |
-| Без текста | Только картинка, видео или голосовое |
-| Слишком короткое | Короче порога в фильтрах |
-| Такое уже было | Повтор за последние сутки |
-| Автор в чёрном списке | Раньше нажали «Реклама» под его сообщением |
-| Игнорирую из-за слова… | Сработал ваш список «Игнорировать» |
-| Похоже на рекламу | Фразы исполнителя, много ссылок или телефонов |
-| Нет слов про ремонт и стройку | Включён фильтр «Искать», и ни одно слово не нашлось |
-| Отсеял блок… | Нейросеть решила, что не подходит. Рядом видно, какое условие не сошлось |
-| Ждёт проверки | Нейросеть сейчас недоступна, программа повторит сама |
-| Не удалось проверить вовремя | Нейросеть была недоступна слишком долго, заказ устарел |
+| Service message or a bot | A bot wrote it, it is your own message or a service notice |
+| No text | Only a picture, a video or a voice message |
+| Too short | Shorter than the limit in the filters |
+| Seen before | A repeat within the last day |
+| Author is on the blacklist | Somebody pressed “Advert” under their message before |
+| Ignored because of a word | Your “Ignore” list worked |
+| Looks like an advert | Phrases of a contractor, many links or phone numbers |
+| No words about renovation or building | The “Look for” filter is on, and no word was found |
+| Dropped by a block | The AI decided it does not suit you. You can see which condition was not met |
+| Waiting to be checked | The AI is not available now, the program will try again by itself |
+| Could not be checked in time | The AI was unavailable for too long, the lead is out of date |
 
-### Настройки
+### Settings
 
-- **Куда присылать заказы.** Подключить другого бота, выбрать другой чат или взять бота из другой схемы.
-- **Разбирать пропущенное.** После включения компьютера программа проверит то, что пришло без неё. По умолчанию за последние 24 часа, можно до 168.
-- **Следить за правками и удалениями.** Автор исправил заказ, и карточка обновилась. Удалил, и на ней появилась красная пометка.
-- **Проверять изменённые сообщения повторно.** Выключено: каждое сообщение проверяется один раз, правки попадают в карточку бесплатно. Включено: после каждой правки нейросеть спрашивают снова, и **каждый раз это стоит денег**.
-- **Дописанное считать продолжением.** Люди часто пишут заказ несколькими сообщениями. Всё, что автор прислал за 5 минут, но не больше 5 сообщений, попадёт в одну карточку. Если было больше, в конце стоит «…». Оба числа меняются.
-- **Перепроверить сообщения.** Прогоняет прошлые дни, от 1 до 14, через эту схему. Сначала программа покажет, сколько нашлось и сколько это будет стоить, и начнёт только после кнопки **Проверить**. Уже присланное не повторится.
-- **Удалить схему.** Журнал останется в файлах, сам бот в Telegram не удалится.
+- **Where to send leads.** Connect another bot, choose another chat or take the bot of another flow.
+- **Check missed messages.** When the computer is turned on, the program checks what arrived without it. By default the last 24 hours, up to 168.
+- **Follow edits and deletions.** The author edited the lead, and the card was updated. They deleted it, and the card got a red mark.
+- **Check changed messages again.** Off: every message is checked once, edits reach the card for free. On: the AI is asked again after each edit, and **it costs money every time**.
+- **Treat follow-ups as part of the message for.** People often write one request in several messages. Everything the author sends within 5 minutes, but no more than 5 messages, goes into one card. If there was more, it ends with “…”. Both numbers can be changed.
+- **Check messages again.** Runs past days, from 1 to 14, through this flow. First the program shows how many messages it found and what it will cost, and starts only after you press **Check**. What has already been sent is not repeated.
+- **Delete flow.** The journal stays in the files, the bot itself is not deleted from Telegram.
 
-## Как научить программу отбирать точнее
+## How to teach the program to choose better
 
-### 1. Опишите свою работу
+### 1. Describe your work
 
-Откройте **Нейросети → «Подходит ли заказ»** и замените текст в скобках под строкой «Кто мы и что берём». Пишите как человеку:
+Open **AI blocks → “Does the lead suit us”** and replace the text in brackets under the line about who you are and what you take. Write as if to a person:
 
 ```text
-Мы бригада из четырёх человек, работаем в Варшаве и до 50 км вокруг.
-Берём: плитку, сантехнику, электрику, гипсокартон, ремонт квартир под ключ.
-Не берём: крыши, бассейны, уборку, перевозки, ремонт бытовой техники.
-Мелкие заказы на час тоже подходят.
+We are a crew of four, working in Warsaw and up to 50 km around it.
+We take: tiling, plumbing, wiring, drywall, turnkey flat renovation.
+We do not take: roofs, pools, cleaning, removals, appliance repair.
+Small one-hour jobs are fine too.
 ```
 
-Чем яснее написано, что вы **не берёте**, тем меньше лишних карточек.
+The clearer you say what you **do not take**, the fewer useless cards you get.
 
-### 2. Отмечайте ошибки
+### 2. Mark the mistakes
 
-- **Не заказ** под карточкой: пример запомнится.
-- **Реклама**: пример запомнится, а автор попадёт в чёрный список для всех схем.
-- **Это был заказ** в журнале: программа пришлёт карточку и запомнит пример.
+- **Not a lead** under a card: the example is remembered.
+- **Advert**: the example is remembered, and the author goes on the blacklist for all flows.
+- **This was a lead** in the journal: the program sends the card and remembers the example.
 
-Последние 20 отметок схемы подставляются в задание на место `{{примеры отметок}}`. Если удалить эту метку, отметки перестанут влиять на отбор.
+The last 20 marks of the flow are put into the task in place of `{{marked examples}}`. If you delete this mark, your corrections stop affecting the choice.
 
-### 3. Подправьте порог
+### 3. Adjust the threshold
 
-Второй блок пропускает заказ, если «уверенность» не меньше 0.5. Много лишнего? Поднимите до 0.6 или 0.7. Боитесь пропустить? Опустите до 0.3.
+The second block lets a lead through if the confidence is at least 0.5. Too much rubbish? Raise it to 0.6 or 0.7. Afraid to miss something? Lower it to 0.3.
 
-### Если у вас не стройка
+### If you are not in construction
 
-1. В блоке **«Подходит ли заказ»** опишите своё дело. Поправьте и поля: например, «размер» там сделан под стройку.
-2. Блок **«Ищет исполнителя?»** обычно можно не трогать, он спрашивает про любую работу или услугу.
-3. Если захотите включить фильтр **Искать**, замените список слов: в нём слова про ремонт.
+1. In the **“Does the lead suit us”** block describe your business. Adjust the fields too: “size”, for example, is made for building work.
+2. The **“Looking for a contractor?”** block can usually be left alone, it asks about any job or service.
+3. If you want to turn on the **Look for** filter, replace the list of words: it is about renovation.
 
-Готовое задание можно попросить у ИИ: приложите этот файл и расскажите, чем занимаетесь.
+You can ask an AI for a ready-made task: attach this file and tell it what you do.
 
-## Сколько это стоит
+## What it costs
 
-Программа бесплатная. Деньги берёт только Anthropic, за проверку сообщений нейросетями. Списываются они с вашего счёта на их сайте.
+The program is free. Only Anthropic takes money, for checking messages with its models. It is taken from your account on their site.
 
-Цены, заложенные в программу, в долларах за миллион токенов:
+The prices built into the program, in dollars per million tokens:
 
-| Нейросеть | Вход | Ответ | Чтение кэша |
+| Model | Input | Output | Cache reads |
 |---|---|---|---|
 | Haiku | 0.10 | 0.50 | 0.01 |
 | Sonnet | 2.00 | 10.00 | 0.10 |
 | Opus | 4.00 | 20.00 | 0.20 |
 
-Цены могут измениться. Проверьте их на сайте Anthropic и поправьте в **Общие настройки → Цены нейросетей**, иначе статистика будет считать неверно. На само списание эти числа не влияют.
+Prices may change. Check them on the Anthropic site and correct them in **General settings → AI prices**, otherwise the statistics will be wrong. These numbers do not affect what you are actually charged.
 
-**Где смотреть расходы.** Кнопка **Статистика**: сколько потрачено, сколько стоил один заказ, график по часам и расходы по моделям. Нажмите на день, чтобы увидеть его по часам, и на час, чтобы увидеть по минутам. Точная сумма всегда на сайте Anthropic.
+**Where to see the spending.** The **Statistics** button: how much was spent, what one lead cost, a chart by the hour and spending by model. Click a day to see it by the hour, and an hour to see it by the minute. The exact sum is always on the Anthropic site.
 
-**Как тратить меньше:**
+**How to spend less:**
 
-1. Не отключайте бесплатные фильтры.
-2. Держите Haiku первым блоком: он убирает большую часть сообщений за копейки.
-3. Не добавляйте Opus без необходимости.
-4. Не включайте повторную проверку изменённых сообщений.
-5. Отключите чаты, из которых заказы не приходят.
-6. Загляните в **Статистика → Нужен ли кэш?** Программа посчитает по вашим вызовам, что выгоднее.
-7. Поставьте лимит расходов на сайте Anthropic.
+1. Do not turn off the free filters.
+2. Keep Haiku as the first block: it removes most of the messages for pennies.
+3. Do not add Opus without a need.
+4. Do not turn on checking changed messages again.
+5. Turn off the chats that bring no leads.
+6. Look at **Statistics → Is a cache worth it?** The program works out from your calls what pays off.
+7. Set a spending limit on the Anthropic site.
 
-## Общие настройки
+## General settings
 
-Открываются шестерёнкой, действуют на все схемы.
+They open with the cog wheel and apply to all flows.
 
-| Раздел | Что внутри |
+| Section | What is inside |
 |---|---|
-| Аккаунт Telegram | Какой аккаунт читает чаты, кнопка «Войти заново» |
-| Ключ Anthropic | Замена ключа |
-| Цены нейросетей | Цены для подсчёта расходов |
-| Чёрный список | Люди, чьи сообщения не нужны. Отсюда их можно вернуть |
-| Компьютер | Запуск вместе с Windows (только в установленной программе) и запрет засыпать (только на Windows) |
+| Telegram account | Which account reads the chats, the “Sign in again” button |
+| Anthropic key | Replacing the key |
+| AI prices | Prices for counting the spending |
+| Blacklist | People whose messages you do not need. You can bring them back from here |
+| Computer | Starting with Windows (only in the installed program), not letting the computer sleep (only on Windows) and animations |
 
-## Заказы не приходят
+## No leads arrive
 
-Идите сверху вниз:
+Go from top to bottom:
 
-1. **Что написано вверху справа?** Должно быть «Подключено». Если нет, смотрите [таблицу состояний](#главное-окно).
-2. **Схема включена?** На её карточке должно быть «Работает». Жёлтая надпись говорит, чего не хватает: «Бот не подключён» или «Не выбраны чаты».
-3. **Сообщения вообще приходят?** Откройте **Журнал**.
-   - Пусто: проверьте раздел **Каналы** и то, что в этих чатах сейчас пишут.
-   - Много «Отсеял блок…»: прочитайте причины и уточните описание своей работы.
-   - Много «Нет слов про ремонт и стройку»: выключите фильтр **Искать**.
-   - Много «Ждёт проверки»: проблема с ключом или деньгами на счёте Anthropic.
-   - Есть заказы, но в Telegram пусто: проверьте, не заблокирован ли бот и не удалён ли из группы.
-4. **Проверьте вживую.** Попросите знакомого с другого аккаунта написать в подключённый чат: «Ищу мастера, нужно положить плитку в ванной, 6 кв.м». Ваши собственные сообщения с читающего аккаунта программа пропускает.
-5. **Перезапустите программу** через значок у часов: **Выйти**, потом запустить снова.
+1. **What does it say at the top right?** It should be “Connected”. If not, see the [table of states](#the-main-window).
+2. **Is the flow on?** Its card should say “Working”. A yellow line says what is missing: “Bot not connected” or “No chats selected”.
+3. **Do messages arrive at all?** Open the **Journal**.
+   - Empty: check the **Chats** section and whether anybody is writing in those chats now.
+   - Many dropped by a block: read the reasons and make the description of your work more precise.
+   - Many “No words about renovation or building”: turn off the **Look for** filter.
+   - Many “Waiting to be checked”: a problem with the key or the money on the Anthropic account.
+   - There are leads, but nothing in Telegram: check that the bot is not blocked and has not been removed from the group.
+4. **Test it live.** Ask a friend to write from another account in a connected chat: “Looking for a tiler for a bathroom, 6 sq m”. The program skips your own messages from the reading account.
+5. **Restart the program** with the icon near the clock: **Quit**, then start it again.
 
-## Сообщения об ошибках
+## Error messages
 
-| Текст | Что делать |
+| Text | What to do |
 |---|---|
-| На счёте Anthropic закончились деньги | Пополнить счёт. Заказы дождутся, если не прошло больше времени, чем задано в «Разбирать пропущенное» |
-| Ключ Anthropic не подходит | Создать новый ключ и заменить в общих настройках |
-| Проверка сообщений временно недоступна | Ничего, программа повторит сама |
-| Этим ботом пользуется другая запущенная программа | Один токен работает только в одном месте. Закройте вторую копию или создайте другого бота |
-| Бот не смог прислать заказ | Вернуть бота в группу или разблокировать, потом подключить заново в настройках схемы |
-| Этот токен не подходит | Скопировать токен у @BotFather целиком |
-| Telegram не принял api_id и api_hash | Проверить, что значения не перепутаны и скопированы целиком |
-| Выбранных чатов больше нет в аккаунте | Аккаунт вышел из чатов или его удалили. Выбрать другие |
-| Программа уже запущена в терминале | Закрыть копию, которая работает в терминале |
-| Нет связи с Telegram | Проверить интернет. Если Telegram в вашей сети заблокирован, нужен VPN на весь компьютер |
+| The Anthropic account has run out of money | Add money. Leads will wait, unless more time has passed than is set in “Check missed messages” |
+| The Anthropic key does not work | Create a new key and replace it in the general settings |
+| Checking messages is temporarily unavailable | Nothing, the program will try again by itself |
+| Another running program is already using this bot | One token works in one place only. Close the second copy or create another bot |
+| The bot could not send a lead | Put the bot back in the group or unblock it, then connect it again in the settings of the flow |
+| The token does not work | Copy the whole token from @BotFather |
+| Telegram did not accept api_id and api_hash | Check that the values are not mixed up and are copied in full |
+| The chosen chats are no longer in the account | The account left the chats or was removed. Choose others |
+| The program is already running in a terminal | Close the copy that runs in the terminal |
+| No connection to Telegram | Check the internet. If Telegram is blocked in your network, you need a VPN for the whole computer |
 
-**Ошибки при установке**
+**Errors during installation**
 
-| Текст | Что делать |
+| Text | What to do |
 |---|---|
-| `python` не является внутренней или внешней командой | Переустановить Python с галочкой **Add python.exe to PATH** и открыть новое чёрное окно |
-| `No module named app` | Вы не в той папке. Нужна та, где лежит `requirements.txt` |
-| `No module named PySide6` или другое имя | Не выполнен шаг с `pip install` или программа запущена не через `.venv` |
+| `python` is not recognized as an internal or external command | Reinstall Python with **Add python.exe to PATH** ticked and open a new black window |
+| `No module named app` | You are in the wrong folder. You need the one with `requirements.txt` |
+| `No module named PySide6` or another name | The `pip install` step was skipped, or the program was not started from `.venv` |
 
-Если ничего не помогло, в [папке с данными](#где-лежат-данные) есть файл `app.log` с техническими ошибками. Перед отправкой кому-либо просмотрите его: в нём могут быть названия чатов.
+If nothing helped, there is a file called `app.log` with technical errors in the [data folder](#where-the-data-is-kept). Look through it before sending it to anybody: it may contain names of chats.
 
-## Частые вопросы
+## Common questions
 
-**Люди увидят, что их сообщения читает программа?** Нет. Она ничего не пишет и не отмечает прочитанным.
+**Will people see that a program reads their messages?** No. It writes nothing and does not mark anything as read.
 
-**Можно читать чат, в котором я не состою?** Нет, только те, что видны вашему аккаунту.
+**Can I read a chat I am not a member of?** No, only the ones your account can see.
 
-**Работает, когда компьютер выключен?** Нет. Но после включения программа разберёт пропущенное.
+**Does it work when the computer is off?** No. But when it is turned on, the program goes through what it missed.
 
-**Можно запустить на двух компьютерах сразу?** Только с отдельным входом в Telegram и отдельным ботом на каждом. Копировать готовый вход на второй компьютер нельзя: Telegram его сбросит.
+**Can I run it on two computers at once?** Only with a separate Telegram login and a separate bot on each. You cannot copy a finished login to a second computer: Telegram will reset it.
 
-**Можно прислать заказы нескольким людям?** Да, добавьте бота в общую группу. Или сделайте несколько схем с разными получателями.
+**Can leads be sent to several people?** Yes, add the bot to a shared group. Or make several flows with different recipients.
 
-**Почему у карточки нет ссылки «Написать человеку»?** У автора нет имени пользователя (@ника). Откройте сообщение в чате и напишите оттуда.
+**Why does a card have no link to message the person?** The author has no username (@name). Open the message in the chat and write from there.
 
-**Почему нет ссылки «Перейти к сообщению»?** Обычные небольшие группы Telegram не дают ссылок на сообщения.
+**Why is there no link to the message?** Ordinary small Telegram groups give no links to messages.
 
-**Автор исправил сообщение, а оно так и осталось отсеянным. Почему?** Повторная проверка выключена, чтобы не тратить деньги. Её можно включить в настройках схемы.
+**The author edited a message, but it is still dropped. Why?** Checking again is off, so as not to spend money. You can turn it on in the settings of the flow.
 
-**На каких языках можно писать в чатах?** Нейросети понимают разные языки. Встроенные списки слов рассчитаны на русский, украинский и английский.
+**What languages can people write in?** The AI understands many languages. The built-in lists of words are made for Russian, Ukrainian and English.
 
-**Можно использовать ChatGPT или другую нейросеть вместо Anthropic?** Без изменения кода нет.
+**I switched the language, but the tasks of the blocks did not change. Why?** They are your texts, and the program does not touch them. A new flow gets its blocks in the language chosen at that moment.
 
-**На Mac работает?** Не проверялось. Программа сделана для Windows и Linux.
+**Can I use ChatGPT or another AI instead of Anthropic?** Not without changing the code.
 
-**Это законно?** Программа читает то, что и так видно вашему аккаунту. Правила самого чата, условия Telegram и законы о личных данных в вашей стране соблюдаете вы.
+**Does it work on a Mac?** Not tested. The program is made for Windows and Linux.
 
-## Где лежат данные
+**Is it legal?** The program reads what your account can see anyway. Following the rules of the chat, Telegram’s terms and the personal data laws of your country is up to you.
 
-| Система | Папка |
+## Where the data is kept
+
+| System | Folder |
 |---|---|
 | Windows | `%APPDATA%\TelegramParser` |
 | Linux | `~/.local/share/TelegramParser` |
 
-| Файл | Что в нём |
+| File | What is in it |
 |---|---|
-| `config.json` | Настройки и схемы. **Внутри `api_id` и `api_hash`, никому не отправляйте** |
-| `state.db` | Журнал, отметки, статистика, чёрный список |
-| `journal/` | Журнал в файлах: `orders.jsonl`, `dropped.jsonl`, `all.jsonl` |
-| `app.log` | Технические ошибки |
+| `config.json` | Settings and flows. **It holds `api_id` and `api_hash`, never send it to anybody** |
+| `state.db` | The journal, your marks, the statistics, the blacklist |
+| `journal/` | The journal as files: `orders.jsonl`, `dropped.jsonl`, `all.jsonl` |
+| `app.log` | Technical errors |
 
-Вход в Telegram, ключ Anthropic и токены ботов лежат отдельно, в хранилище паролей системы: Диспетчер учётных данных в Windows, связка ключей в Linux.
+The Telegram login, the Anthropic key and the bot tokens are kept separately, in the system’s password storage: Credential Manager on Windows, the keyring on Linux.
 
-**Что уходит с компьютера:** тексты сообщений, прошедших бесплатные фильтры, вместе с вашим заданием отправляются в Anthropic. Карточки отправляются в Telegram. Больше никуда.
+**What leaves the computer:** the texts of messages that passed the free filters go to Anthropic together with your task. Cards go to Telegram. Nothing goes anywhere else.
 
-## Обновление, перенос и удаление
+## Updating, moving and removing
 
-**Обновить старую программу, где был один бот.** Сделайте копию папки с данными, закройте старую программу и запустите новую: она возьмёт те же настройки, журнал и вход в Telegram, а старый бот станет первой схемой. Старую и новую одновременно не запускайте.
+**To update the old program that had one bot.** Make a copy of the data folder, close the old program and start the new one: it takes the same settings, journal and Telegram login, and the old bot becomes the first flow. Do not run the old and the new one at the same time.
 
-**Обновить.** Выйдите из программы. Скачайте новую версию в новую папку или выполните `git pull`, затем повторите `pip install -r requirements.txt`. Настройки сохранятся, они лежат отдельно.
+**To update.** Quit the program. Download the new version into a new folder or run `git pull`, then run `pip install -r requirements.txt` again. The settings are safe, they are kept separately.
 
-**Сделать копию.** Выйдите из программы и скопируйте папку с данными. В ней переписка и `api_hash`, храните её в надёжном месте.
+**To make a copy.** Quit the program and copy the data folder. It holds messages and your `api_hash`, so keep it somewhere safe.
 
-**Перенести на другой компьютер.** Скопируйте туда папку с данными и запустите программу. Вход в Telegram и ключ Anthropic не переносятся, мастер попросит их заново. Ботов подключите заново в настройках каждой схемы. На старом компьютере программу закройте.
+**To move to another computer.** Copy the data folder there and start the program. The Telegram login and the Anthropic key are not moved, the wizard will ask for them again. Connect the bots again in the settings of each flow. Close the program on the old computer.
 
-**Удалить.** Удалите папку программы и папку с данными. В Telegram откройте **Настройки → Устройства** и завершите сеанс программы. На сайте Anthropic удалите ключ. Бота можно удалить у @BotFather командой `/deletebot`.
+**To remove.** Delete the program’s folder and the data folder. In Telegram open **Settings → Devices** and end the program’s session. Delete the key on the Anthropic site. The bot can be deleted at @BotFather with `/deletebot`.
 
-## Для разработчиков
+## For developers
 
-| Папка | Что внутри |
+| Folder | What is in it |
 |---|---|
-| `parser_core/engine.py` | Всё, что нужно окну: запуск, схемы, настройки |
-| `parser_core/live.py` | Чтение чатов, пропущенное, правки и удаления |
-| `parser_core/pipeline.py` | Путь сообщения: фильтры, потом блоки |
-| `parser_core/filters.py`, `lists.py` | Бесплатные фильтры и списки слов |
-| `parser_core/blocks.py`, `ai.py` | Блоки, задания по умолчанию, запросы к нейросети и цены |
-| `parser_core/cards.py`, `delivery.py` | Карточка и её отправка |
-| `parser_core/state.py`, `stats.py` | База SQLite и статистика |
-| `app/` | Окно на PySide6. Ядро работает в отдельном потоке |
-| `tests/` | Тесты без сети и настоящих нейросетей |
+| `parser_core/engine.py` | Everything the window needs: starting, flows, settings |
+| `parser_core/live.py` | Reading chats, missed messages, edits and deletions |
+| `parser_core/pipeline.py` | The path of a message: filters, then blocks |
+| `parser_core/filters.py`, `lists.py` | Free filters and lists of words |
+| `parser_core/blocks.py`, `ai.py` | Blocks, default tasks, requests to the AI and prices |
+| `parser_core/cards.py`, `delivery.py` | The card and sending it |
+| `parser_core/state.py`, `stats.py` | The SQLite database and the statistics |
+| `parser_core/i18n.py`, `locales/` | Languages. The texts in the code are Russian, the others are tables |
+| `app/` | The window, on PySide6. The core runs in a separate thread |
+| `app/motion.py` | Animations |
+| `tests/` | Tests without the network or a real AI |
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
 
-**Установщик для Windows** собирает GitHub Actions: сделайте fork, откройте **Actions → Windows build → Run workflow** и скачайте `TelegramParser-Setup` со страницы завершённой сборки.
+**The Windows installer** is built by GitHub Actions: fork the project, open **Actions → Windows build → Run workflow** and download `TelegramParser-Setup` from the page of the finished run.
