@@ -319,7 +319,7 @@ class Live:
                 await run.outbox.deliver(group, decision.detail, files, missed,
                                          extra=decision.values, journal_id=row["id"],
                                          head=FOUND_AFTER_EDIT)
-            elif card and not card["deleted"] and row["reason"] == "sent":
+            elif card and not card["deleted"]:  # also when it was not an order before
                 await run.outbox.refresh(card["id"], group, card["title"], None, NOT_ORDER_HEAD)
         except BotError as e:
             self.on_event("problem", ("bot", (run.config.id, e)))

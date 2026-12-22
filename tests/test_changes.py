@@ -3,7 +3,8 @@ import asyncio
 import json
 
 from parser_core.blocks import Answer
-from parser_core.cards import DELETED_HEAD, EDITED_HEAD, FOUND_AFTER_EDIT, NOT_ORDER_HEAD
+from parser_core.cards import (DELETED_HEAD, EDITED_HEAD, FOUND_AFTER_EDIT, GLUED_HEAD,
+                               NOT_ORDER_HEAD)
 from parser_core.config import BotConfig, Config
 from parser_core.delivery import Outbox
 from parser_core.live import CHECK_STEPS, BotRun, Live
@@ -119,6 +120,26 @@ def test_order_that_is_no_longer_one_is_marked():
     step(live, clock)
     [changed] = [p for m, p in fake.calls if m == "editMessageText"]
     assert NOT_ORDER_HEAD in changed["text"]
+
+
+def test_continuation_reaches_a_card_that_is_no_longer_an_order():
+    live, source, fake, ai, clock = make()
+    first = order(101, "Нужна плитка в ванной")
+    source.push(first)
+    step(live, clock)
+    edit(source, first, "Нужен сантехник в ванной")
+    step(live, clock)
+    source.push(order(102, "Район Лимассол", date=NOW + 40))
+    step(live, clock)
+    assert live.state.recent(1)[0]["reason"] == "ai_dropped"  # still not an order
+    changed = [p for m, p in fake.calls if m == "editMessageText"][-1]
+    assert NOT_ORDER_HEAD in changed["text"] and "Район Лимассол" in changed["text"]
+    assert len(fake.sent()) == 1
+    source.push(order(103, "И ещё плитка на кухне", date=NOW + 60))
+    step(live, clock)
+    changed = [p for m, p in fake.calls if m == "editMessageText"][-1]
+    assert GLUED_HEAD in changed["text"] and "плитка на кухне" in changed["text"]
+    assert len(fake.sent()) == 1  # the same card, an order again
 
 
 def test_deleted_message_marks_its_card_red():
