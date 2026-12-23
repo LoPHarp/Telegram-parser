@@ -1,4 +1,5 @@
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -259,14 +260,15 @@ class Window(QWidget):
     def _show_status(self, data: dict) -> None:
         self.status = data["status"]
         text, color = STATUSES[self.status]
-        self.state.setText(tr(text).format(account=data["account"] or tr("аккаунт Telegram")))
+        text = tr(text).format(account=data["account"] or tr("аккаунт Telegram"))
+        self.state.setText(QFontMetrics(self.state.font()).elidedText(text, Qt.ElideRight, 360))
         self.dot.set_color(theme.YELLOW if data["problem"] and color == theme.GREEN else color)
         self.problem.setText(data["problem"])
         self.problem.setVisible(bool(data["problem"]))
         self._apply_awake()
         if self.tray:
             self.tray.setIcon(icons.app_icon(theme.YELLOW if data["problem"] else color))
-            self.tray.setToolTip(f"{tr(NAME)}: {self.state.text().lower()}")
+            self.tray.setToolTip(f"{tr(NAME)}: {text.lower()}")
 
     def _set_awake(self, on: bool) -> None:
         self._awake = on

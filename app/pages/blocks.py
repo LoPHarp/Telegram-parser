@@ -35,6 +35,7 @@ from ..widgets import (
     Clickable,
     Flow,
     Page,
+    SideBySide,
     ToggleRow,
     button,
     card,
@@ -99,7 +100,7 @@ class FieldRow(QFrame):
         box.setSpacing(8)
         self.name = QLineEdit(data.get("name", ""), placeholderText=tr("Название поля"))
         self.name.setMaxLength(40)
-        self.kind = combo()
+        self.kind = combo(15)
         for key, text in KINDS.items():
             self.kind.addItem(tr(text), key)
         self.kind.setCurrentIndex(max(0, self.kind.findData(data.get("kind", "bool"))))
@@ -126,7 +127,7 @@ class FieldRow(QFrame):
                 "options": [o.strip() for o in self.options.text().split(",") if o.strip()]}
 
 
-class ConditionRow(QWidget):
+class ConditionRow(QFrame):
     """«пропускать, если [поле] [= да]»."""
 
     changed = Signal()
@@ -134,18 +135,23 @@ class ConditionRow(QWidget):
 
     def __init__(self, data: dict, fields: list[dict]):
         super().__init__()
-        line = QHBoxLayout(self)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(8)
+        self.setObjectName("card")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(16, 12, 12, 12)
+        box.setSpacing(8)
         self.field = combo()
         self.op = combo()
         self.value = QLineEdit(data.get("value", ""))
         remove = button("✕", "icon", lambda: self.removed.emit(self))
         remove.setToolTip(tr("Убрать условие"))
-        line.addWidget(self.field, 3)
-        line.addWidget(self.op, 3)
-        line.addWidget(self.value, 2)
-        line.addWidget(remove)
+        first = row(spacing=8)
+        first.addWidget(self.field, 1)
+        first.addWidget(remove)
+        second = row(spacing=8)
+        second.addWidget(self.op, 1)
+        second.addWidget(self.value, 1)
+        box.addLayout(first)
+        box.addLayout(second)
         self._wanted_op = data.get("op", "yes")
         self.set_fields(fields, data.get("field", ""))
         self.field.currentIndexChanged.connect(self._field_changed)
@@ -208,7 +214,6 @@ class BlockEditor(QWidget):
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(16)
         form = QWidget()
         box = QVBoxLayout(form)
         box.setContentsMargins(32, 6, 22, 30)
@@ -283,7 +288,6 @@ class BlockEditor(QWidget):
         box.addLayout(row(self.save_button, None))
         box.addWidget(self.note)
         box.addStretch()
-        outer.addWidget(scrolled(form), 3)
 
         side = QWidget()
         side.setMinimumWidth(300)
@@ -291,7 +295,7 @@ class BlockEditor(QWidget):
         column.setContentsMargins(0, 6, 24, 24)
         column.setSpacing(8)
         column.addWidget(label(tr("Что уйдёт нейросети"), "strong"))
-        column.addWidget(label(tr("Пример на выдуманном сообщении"), "faint"))
+        column.addWidget(label(tr("Пример на выдуманном сообщении"), "faint", wrap=True))
         self.preview = QPlainTextEdit(readOnly=True)
         self.preview.setProperty("kind", "preview")
         column.addWidget(self.preview, 3)
@@ -299,7 +303,7 @@ class BlockEditor(QWidget):
         self.answer = QPlainTextEdit(readOnly=True)
         self.answer.setProperty("kind", "preview")
         column.addWidget(self.answer, 1)
-        outer.addWidget(side, 2)
+        outer.addWidget(SideBySide(form, side, below=32))
 
         for widget in (self.name, ):
             widget.textChanged.connect(lambda _: self._changed())

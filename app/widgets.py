@@ -138,6 +138,53 @@ def scrolled(content: QWidget) -> QScrollArea:
     return area
 
 
+class SideBySide(QWidget):
+    """A form with an example on its right; in a narrow window the example goes below the form."""
+
+    def __init__(self, form: QWidget, side: QWidget, below: int = 0):
+        """below: the left margin of the example when it is under the form."""
+        super().__init__()
+        self.form, self.side, self._below = form, side, below
+        self._margins = side.layout().contentsMargins()
+        content = QWidget()
+        self._column = QVBoxLayout(content)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._column.addWidget(form)
+        self._line = QHBoxLayout(self)
+        self._line.setContentsMargins(0, 0, 0, 0)
+        self._line.setSpacing(16)
+        self._line.addWidget(scrolled(content), 3)
+        self._line.addWidget(side, 2)
+        self.wide = True
+        content.installEventFilter(self)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.arrange()
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.LayoutRequest:  # the form has got wider or narrower
+            self.arrange()
+        return super().eventFilter(watched, event)
+
+    def arrange(self) -> None:
+        both = self.width() - self._line.spacing()
+        room = min(both * 3 // 5, both - self.side.minimumWidth())
+        wide = room >= self.form.minimumSizeHint().width()
+        if wide == self.wide:
+            return
+        self.wide = wide
+        if wide:
+            self.side.layout().setContentsMargins(self._margins)
+            self.side.setMinimumHeight(0)
+            self._line.addWidget(self.side, 2)
+        else:
+            self.side.layout().setContentsMargins(self._below, 6, 22, 24)
+            self.side.setMinimumHeight(480)
+            self._column.addWidget(self.side)
+        self.side.show()
+
+
 class Page(QWidget):
     """A screen: a title on top, content below."""
 
@@ -442,15 +489,26 @@ class Flow(QLayout):
         return QSize(max((i.sizeHint().width() for i in self._items), default=0), 0)
 
     def _place(self, rect: QRect, move: bool) -> int:
-        x, y, height = rect.x(), rect.y(), 0
+        lines, width = [[]], 0
         for item in self._items:
+            if item.isEmpty():  # hidden
+                continue
             size = item.sizeHint()
-            if x > rect.x() and x + size.width() > rect.right() + 1:
-                x, y, height = rect.x(), y + height + self._gap, 0
-            if move:
-                item.setGeometry(QRect(QPoint(x, y), size))
-            x, height = x + size.width() + self._gap, max(height, size.height())
-        return y + height - rect.y()
+            if lines[-1] and width + size.width() > rect.width():
+                lines.append([])
+                width = 0
+            lines[-1].append((item, size))
+            width += size.width() + self._gap
+        y = rect.y()
+        for line in lines:
+            x, height = rect.x(), max((size.height() for _, size in line), default=0)
+            for item, size in line:
+                if move:
+                    middle = y + (height - size.height()) // 2
+                    item.setGeometry(QRect(QPoint(x, middle), size))
+                x += size.width() + self._gap
+            y += height + self._gap
+        return max(0, y - self._gap - rect.y())
 
 
 def ago(moment: float, now: float | None = None) -> str:
@@ -463,6 +521,14 @@ def ago(moment: float, now: float | None = None) -> str:
     if hours < 24:
         return tr("{} {} назад", hours, plural(hours, 'час', 'часа', 'часов'))
     return time.strftime(tr("%d.%m в %H:%M"), time.localtime(moment))
+
+
+def flow(*children, spacing: int = 12) -> Flow:
+    """Like row(), but what does not fit goes to the next line."""
+    line = Flow(spacing)
+    for child in children:
+        line.addWidget(child)
+    return line
 
 
 def spaced(number: int) -> str:

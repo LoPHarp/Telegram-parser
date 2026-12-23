@@ -376,6 +376,14 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
         wait(350)
         window.grab().save(str(folder / f"{name}.png"))
 
+    every_screen(window, engine, shot)
+    window.resize(960, 600)
+    window.open_home()
+    shot("25-home-small")
+
+
+def every_screen(window: Window, engine: DemoEngine, shot) -> None:
+    """Opens all the screens one by one and calls shot(name) on each."""
     window.open_home()
     window._refresh_status()
     shot("01-home")
@@ -426,9 +434,6 @@ def take_pictures(window: Window, engine: DemoEngine, folder: Path) -> None:
     shot("27-statistics")
     window._go(window.cache)
     shot("28-cache")
-    window.resize(960, 600)
-    window.open_home()
-    shot("25-home-small")
 
 
 def main() -> int:

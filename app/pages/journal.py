@@ -1,12 +1,12 @@
 import time
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from parser_core.i18n import N_, tr
 
-from ..widgets import Elided, Page, button, clear, label, plural, restyle, row, scrolled, spaced
+from ..widgets import Elided, Page, button, clear, flow, label, plural, restyle, scrolled, spaced
 
 KINDS = (("all", N_("Все")), ("orders", N_("Заказы")), ("dropped", N_("Отсеянные")))
 
@@ -101,8 +101,13 @@ class JournalPage(Page):
         self.fresh = button(tr("Показать новые"), "link", self.reload)
         self.fresh.hide()
         self.files = button(tr("Файлы журнала"), "small", self._open_files)
-        self.box.addLayout(row(*self.tabs.values(), self.total, None, self.fresh, self.files,
-                               spacing=6))
+        top = QHBoxLayout()
+        top.addLayout(flow(*self.tabs.values(), self.total, self.fresh, spacing=6), 1)
+        corner = QVBoxLayout()
+        corner.setContentsMargins(0, 3, 0, 0)  # level with the tabs, which are taller
+        corner.addWidget(self.files, 0, Qt.AlignTop)
+        top.addLayout(corner)
+        self.box.addLayout(top)
         self.problem = label("", "error", wrap=True)
         self.problem.hide()
         self.box.addWidget(self.problem)

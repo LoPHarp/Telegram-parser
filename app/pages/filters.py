@@ -120,7 +120,7 @@ class FiltersPage(Page):
         self.hint = label("", "muted", wrap=True)
         self.search = WordList(core, "keywords", tr("Новое слово или его начало, например: плитк"))
         self.ignore = WordList(core, "stop_words",
-                               tr("Слово или словосочетание, например: ищу работу"))
+                               tr("Слово или фраза, например: ищу работу"))
         self.stack = QStackedWidget()
         self.group = QButtonGroup(self)
         self.tabs = []

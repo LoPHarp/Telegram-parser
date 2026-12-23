@@ -359,7 +359,7 @@ TEXTS = {
          "all others, even if they are leads."),
     "Новое слово или его начало, например: плитк":
         "A new word or how it starts, for example: tile",
-    "Слово или словосочетание, например: ищу работу":
+    "Слово или фраза, например: ищу работу":
         "A word or phrase, for example: looking for work",
     "«{}» уже есть в списке.": "“{}” is already on the list.",
     "запись|записи|записей": "entry|entries",
@@ -624,8 +624,8 @@ TEXTS = {
     "чтение кэша": "cache read",
     "запись кэша на 5 минут": "5-minute cache write",
     "запись кэша на 1 час": "1-hour cache write",
-    "сам решает (Haiku: 5 минут, остальные: без кэша)":
-        "automatic (Haiku: 5 minutes, others: no cache)",
+    "сам решает: только Haiku, 5 минут":
+        "automatic: only Haiku, 5 minutes",
     "без кэша": "no cache",
     "кэш на 5 минут": "5-minute cache",
     "кэш на 1 час": "1-hour cache",

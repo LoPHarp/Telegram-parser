@@ -25,7 +25,7 @@ PRICE_NAMES = {"input": N_("вход"), "output": N_("ответ"), "cache_read"
 PRICES = {model: [p["input"], p["output"], p["cache_read"], p["write_5m"]]
           for model, p in DEFAULT_PRICES.items()}
 CACHE_MODES = {  # what the user picks for a block -> name in the window
-    "auto": N_("сам решает (Haiku: 5 минут, остальные: без кэша)"),
+    "auto": N_("сам решает: только Haiku, 5 минут"),
     "none": N_("без кэша"),
     "5m": N_("кэш на 5 минут"),
     "1h": N_("кэш на 1 час"),

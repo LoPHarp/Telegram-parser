@@ -18,7 +18,18 @@ from parser_core.i18n import every, tr
 from parser_core.marks import OWN, shown
 from parser_core.models import Group, Message
 
-from ..widgets import Flow, Page, ToggleRow, button, clear, label, restyle, row, scrolled
+from ..widgets import (
+    Flow,
+    Page,
+    SideBySide,
+    ToggleRow,
+    button,
+    clear,
+    flow,
+    label,
+    restyle,
+    scrolled,
+)
 from .blocks import sample_values
 
 # Telegram's dark look, so the preview resembles what arrives
@@ -109,13 +120,11 @@ class CardPage(Page):
         self._preview_timer = QTimer(self, singleShot=True, interval=150)
         self._preview_timer.timeout.connect(self._update_preview)
 
-        split = QHBoxLayout()
-        split.setSpacing(16)
         form = QWidget()
         box = QVBoxLayout(form)
         box.setContentsMargins(0, 0, 16, 20)
         box.setSpacing(12)
-        box.addWidget(label(tr("Что присылать над карточкой"), "strong"))
+        box.addWidget(label(tr("Что присылать над карточкой"), "strong", wrap=True))
         self.photos = ToggleRow(tr("Фото из сообщения"), tr("До пяти штук, альбомом."))
         self.gifs = ToggleRow(tr("Гифки"))
         self.files = ToggleRow(tr("Файлы"), tr("Документы до 20 МБ. Скачиваются дольше. "
@@ -139,7 +148,7 @@ class CardPage(Page):
         box.addWidget(self.template)
         self.bold = button(tr("Ж  жирный"), "mark", self._make_bold)
         self.bold.setToolTip(tr("Сделать выделенный текст жирным"))
-        box.addLayout(row(label(tr("Вставить:"), "muted"), self.bold, None))
+        box.addLayout(flow(label(tr("Вставить:"), "muted"), self.bold))
         self.marks_holder = QWidget()
         self.marks = Flow(6)
         self.marks_holder.setLayout(self.marks)
@@ -147,11 +156,10 @@ class CardPage(Page):
         self.save_button = button(tr("Сохранить"), "main", self.save)
         self.reset = button(tr("Вернуть как было"), "", self._reset)
         box.addSpacing(6)
-        box.addLayout(row(self.save_button, self.reset, None))
+        box.addLayout(flow(self.save_button, self.reset))
         self.note = label("", "good", wrap=True)
         box.addWidget(self.note)
         box.addStretch()
-        split.addWidget(scrolled(form), 3)
 
         side = QVBoxLayout()
         side.setSpacing(8)
@@ -161,9 +169,9 @@ class CardPage(Page):
         side.addWidget(scrolled(self.preview), 1)
         holder = QWidget()
         holder.setMinimumWidth(300)
+        side.setContentsMargins(0, 0, 0, 0)
         holder.setLayout(side)
-        split.addWidget(holder, 2)
-        self.box.addLayout(split, 1)
+        self.box.addWidget(SideBySide(form, holder), 1)
 
     # --- showing and saving ---
 

@@ -295,7 +295,7 @@ class StatsPage(Page):
         self.box.addStretch()
         self._soon = QTimer(self, singleShot=True, interval=2000)
         self._soon.timeout.connect(self.refresh)
-        self._columns = 0
+        self._columns = self._tiles = 0
         self._place()
 
     def _grid(self) -> QGridLayout:
@@ -321,13 +321,20 @@ class StatsPage(Page):
     def _place(self) -> None:
         """Side by side while there is room."""
         columns = 2 if self.width() >= WIDE else 1
-        if columns == self._columns:
+        tiles = 4 if columns == 2 and self._tiles_fit() else 2
+        if (columns, tiles) == (self._columns, self._tiles):
             return
-        self._columns = columns
-        for grid, items, count in ((self.tiles, self.tile_cards, columns * 2),
+        self._columns, self._tiles = columns, tiles
+        for grid, items, count in ((self.tiles, self.tile_cards, tiles),
                                    (self.pair, self.pair_cards, columns),
                                    (self.models, self.model_cards, columns)):
             self._fill(grid, items, count)
+
+    def _tiles_fit(self) -> bool:
+        """The four numbers in one line; the captions are longer in some languages."""
+        sides = self.box.contentsMargins()
+        room = self.width() - sides.left() - sides.right() - 3 * self.tiles.horizontalSpacing()
+        return sum(item.minimumSizeHint().width() for item in self.tile_cards) <= room - 12
 
     @staticmethod
     def _fill(grid: QGridLayout, items: list[QWidget], count: int) -> None:
@@ -377,6 +384,7 @@ class StatsPage(Page):
                 ("orders", orders, count),
                 ("price", data["cost"] / orders if orders else None, short_money)):
             self._show_number(key, value, text)
+        self._place()
         received = data["received"]
         steps = [(tr("Пришло сообщений"), received, NEUTRAL)]
         steps += [(tr("Проверила {}", m['name']), m["messages"], model_color(m["model"]))
