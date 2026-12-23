@@ -24,7 +24,7 @@
 
 ## Why
 
-Chats about renovation and services get hundreds of messages a day, and only a few of them are real leads. While you scroll, somebody else has already taken the job. The program reads the chats for you and sends only what suits you, a couple of seconds after the message appears.
+Chats about building and renovation get hundreds of messages a day, and only a few of them are real leads. While you scroll, somebody else has already taken the job. The program reads the chats for you and sends only what suits you, a couple of seconds after the message appears.
 
 ## What’s new
 
@@ -32,6 +32,7 @@ Compared with version 1.0:
 
 | Before | Now |
 |---|---|
+| Claude models only | **Six companies to choose from**: Claude, OpenAI, Gemini, DeepSeek, Grok and OpenRouter. Each block has its own model, and new models appear in the list by themselves |
 | Spending was one sum for the month | A **Statistics** page: a chart by the hour, spending by model, the price of one lead and advice on caching |
 | The author edited or deleted the message, the card stayed old | The card **updates itself**, a deleted message gets a mark |
 | The program waited in case the author would write more | The lead arrives **at once**, and follow-up messages are added to the same card |
@@ -59,6 +60,7 @@ Adverts, repeats and empty messages are dropped for free. A cheap model removes 
 
 - **Flows.** Any number of sets of “chats, rules, bot”. They work at the same time and independently.
 - **A chain of AI blocks.** Add blocks and change their order in the window: each has its own model, task and conditions.
+- **Models of different companies.** A cheap Haiku can drop the small talk while GPT or Gemini reads the rest. The list shows what 1000 messages cost, and “Try the model” shows its answer to an example.
 - **Living cards.** The author adds to the message or edits it, and the card is updated. They delete it, and the card gets a mark.
 - **Learning from mistakes.** A card has “Not a lead” and “Advert” buttons, and the journal has “This was a lead”.
 - **Missed messages.** Was the computer off? The program goes through what arrived without it.
@@ -75,6 +77,10 @@ Adverts, repeats and empty messages are dropped for free. A cheap model removes 
 <img src="media/en/stats.png" width="100%" alt="Statistics: calls and money by the hour">
 
 <table>
+<tr>
+<td width="50%"><b>Choosing a model</b><br><img src="media/en/models.png" alt="Choosing a model"></td>
+<td width="50%"><b>Trying it on an example</b><br><img src="media/en/try.png" alt="Trying it on an example"></td>
+</tr>
 <tr>
 <td width="50%"><b>AI blocks</b><br><img src="media/en/blocks.png" alt="AI blocks"></td>
 <td width="50%"><b>Lead card</b><br><img src="media/en/card.png" alt="Lead card"></td>
@@ -108,7 +114,7 @@ The first start opens a wizard that takes you through the steps. You will need:
 
 1. `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org);
 2. to log in to Telegram with a QR code;
-3. an [Anthropic API](https://platform.claude.com) key, checking messages is paid;
+3. a key of one AI company: [Claude](https://platform.claude.com), [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [DeepSeek](https://platform.deepseek.com/api_keys), [Grok](https://console.x.ai) or [OpenRouter](https://openrouter.ai/settings/keys), checking messages is paid;
 4. a bot token from [@BotFather](https://t.me/BotFather).
 
 Step by step and in plain words: **[full guide](GUIDE.md)**. You can give the whole file to ChatGPT, Claude or another AI, and it will walk you through.
@@ -116,8 +122,8 @@ Step by step and in plain words: **[full guide](GUIDE.md)**. You can give the wh
 ## Privacy
 
 - The account that reads the chats only reads: the program writes nothing on its behalf. Cards are sent by the bot.
-- The Telegram login, the key and the tokens are kept in the system’s password storage; the journal and settings stay on your computer.
-- The AI receives only the text of messages that passed the free filters, and whatever data you put in the task yourself.
+- The Telegram login, the keys and the tokens are kept in the system’s password storage; the journal and settings stay on your computer.
+- The companies whose models you chose receive only the text of messages that passed the free filters, and whatever data you put in the task yourself.
 
 ## Inside the code
 

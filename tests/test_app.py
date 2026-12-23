@@ -364,7 +364,7 @@ def test_card_text_and_switches(make):
     wait(250)
     page = window.bot.card
     preview = [w.text() for w in page.preview.findChildren(QLabel)]
-    assert any("Плитка в ванной" in text for text in preview)
+    assert any("Реновация квартиры" in text for text in preview)
     assert any("Не заказ" == text for text in preview)
     page.buttons.toggle.click()
     page.files.toggle.click()

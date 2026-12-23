@@ -21,7 +21,7 @@ My question:
 ```
 
 > [!WARNING]
-> Never paste your `api_hash`, Anthropic key, bot token, password or login QR code into a chat with an AI. They are not needed to help you. Cover them on screenshots too.
+> Never paste your `api_hash`, AI key, bot token, password or login QR code into a chat with an AI. They are not needed to help you. Cover them on screenshots too.
 
 **Questions you can ask:** “Take me through the installation from scratch”, “Write a description of my work for the ‘Does the lead suit us’ block”, “No leads arrive, help me find out why”, “How do I spend less on AI?”
 
@@ -30,7 +30,7 @@ My question:
 
 - First find out the operating system and the step the person is stuck on. Give one step at a time and check the result.
 - Take the names of buttons and sections from this file word for word. The interface is in English, Russian, Ukrainian or Greek; the guide exists in the same four languages. If the person’s window is in another language, ask them to switch it at the top of the window or use the guide in that language.
-- Do not ask for `api_hash`, the Anthropic key, a bot token, a password, a QR code or the `config.json` file. If the person has sent a secret anyway, advise them to replace it: the key on the Anthropic site, the token through @BotFather.
+- Do not ask for `api_hash`, an AI key, a bot token, a password, a QR code or the `config.json` file. If the person has sent a secret anyway, advise them to replace it: the key on its company’s site, the token through @BotFather.
 - Do not advise deleting the data folder before a copy of it has been made: it holds the journal and the settings.
 - If no leads arrive, go through [No leads arrive](#no-leads-arrive) from top to bottom.
 - Before you suggest anything that costs money (an expensive model, checking changed messages again, checking past days), warn about the cost.
@@ -99,7 +99,7 @@ By default the program is set up for renovation and building work, but the tasks
 | A Telegram account that is a member of the chats you need | | free |
 | `api_id` and `api_hash` | [my.telegram.org](https://my.telegram.org) | free |
 | A Telegram bot | [@BotFather](https://t.me/BotFather) | free |
-| An Anthropic key and money on the account | [platform.claude.com](https://platform.claude.com) | paid, by use |
+| An AI key and money on the account | one company of your choice: [Claude](https://platform.claude.com), [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [DeepSeek](https://platform.deepseek.com/api_keys), [Grok](https://console.x.ai), [OpenRouter](https://openrouter.ai/settings/keys) | paid, by use |
 
 For leads to arrive all the time, the computer must be on and connected to the internet.
 
@@ -166,13 +166,14 @@ This is not the password to your account, but nobody needs to see it.
 
 A new device appears in Telegram’s list of devices. From that list you can disconnect the program at any time.
 
-### Step 3. Anthropic key
+### Step 3. AI key
 
-1. Press **Open the Anthropic website**, sign up and add money to the account. The minimum amount is enough to begin with.
-2. Create a key, copy the whole of it and paste it into the program. The site shows a key only once.
-3. Press **Check and save**.
+1. Choose the company whose models will read the messages. If you don’t know which one to take, leave Claude: the program has been tested with it.
+2. Press the button that opens its website, sign up and add money to the account. The minimum amount is enough to begin with.
+3. Create a key, copy the whole of it and paste it into the program. The site shows a key only once.
+4. Press **Check and save**.
 
-A subscription to the Claude chat does not work here: you need a separate API account.
+Subscriptions to the Claude and ChatGPT chats do not work here: access for programs (API) is paid separately. Keys of other companies can be added later in **General settings → AI keys**.
 
 ### Step 4. The first flow
 
@@ -254,14 +255,17 @@ A new flow has two blocks:
 
 | Block | Model | Question |
 |---|---|---|
-| Looking for a contractor? | Haiku, fast and cheap | Is the person looking for somebody to do a job? |
-| Does the lead suit us | Sonnet, smarter and more expensive | Does it suit us? It also writes the title, the kind of work, the area, the budget |
+| Looking for a contractor? | Haiku 5.5, fast and cheap | Is the person looking for somebody to do a job? |
+| Does the lead suit us | Sonnet 5.6, smarter and more expensive | Does it suit us? It also writes the title, the kind of work, the area, the budget |
+
+This is with a Claude key. If the first key you added is another company’s, a new flow takes two of its models: a cheap one and a smart one.
 
 What a block has inside:
 
 - **Name.** Just for you, it is shown in the journal.
-- **AI model.** Haiku, Sonnet or Opus. Opus is the most expensive, the first two are usually enough for sorting messages.
-- **Cache.** Saves on the identical start of a request. You can leave it on automatic.
+- **AI model.** Click it to open the list of models with prices. Models of different companies can be combined in one flow: for example, Haiku in the first block and GPT or Gemini in the second. If it says “Needs a key”, add that company’s key first. New models appear in the list by themselves, you do not have to update the program for that.
+- **Try the model.** The button at the bottom right. It asks the model a real question with an example and shows the answer, the time and the price. It costs as much as one message, usually less than a cent.
+- **Cache.** Only Claude models have this setting. Saves on the identical start of a request. You can leave it on automatic.
 - **Task for the AI.** Ordinary text with marks. On the right you see exactly what the AI will receive.
 - **The answer by fields.** The AI fills in fields, for example “lead: yes”, “confidence: 0.8”. Without them the block drops nothing.
 - **Let through only if.** Conditions on the fields. All of them must be met.
@@ -320,9 +324,9 @@ Open **AI blocks → “Does the lead suit us”** and replace the text in brack
 
 ```text
 We are a crew of four, working in Warsaw and up to 50 km around it.
-We take: tiling, plumbing, wiring, drywall, turnkey flat renovation.
-We do not take: roofs, pools, cleaning, removals, appliance repair.
-Small one-hour jobs are fine too.
+We take turnkey projects: renovation, restoration, building houses, finishing flats and offices.
+We do not take: small one-hour repairs, cleaning, removals, appliance repair.
+Requests only for materials or machine hire do not suit us.
 ```
 
 The clearer you say what you **do not take**, the fewer useless cards you get.
@@ -349,29 +353,36 @@ You can ask an AI for a ready-made task: attach this file and tell it what you d
 
 ## What it costs
 
-The program is free. Only Anthropic takes money, for checking messages with its models. It is taken from your account on their site.
+The program is free. Only the companies whose models check the messages take money. It is taken from your account on that company’s site.
 
-The prices built into the program, in dollars per million tokens:
+You choose the model. Here are the prices of some of them in December 2026, in dollars per million tokens:
 
 | Model | Input | Output | Cache reads |
 |---|---|---|---|
-| Haiku | 0.10 | 0.50 | 0.01 |
-| Sonnet | 2.00 | 10.00 | 0.10 |
-| Opus | 4.00 | 20.00 | 0.20 |
+| Haiku 5.5 (Claude) | 0.10 | 0.50 | 0.01 |
+| Sonnet 5.6 (Claude) | 2.00 | 10.00 | 0.10 |
+| Opus 5.6 (Claude) | 4.00 | 20.00 | 0.20 |
+| GPT-6 Luna (OpenAI) | 0.10 | 0.50 | 0.01 |
+| GPT-6.1 Terra (OpenAI) | 1.00 | 5.00 | 0.05 |
+| Gemini 3.5 Flash Lite | 0.30 | 2.50 | 0.03 |
+| DeepSeek Flash | 0.15 | 0.60 | 0.003 |
+| Grok 4.3 | 1.25 | 2.50 | 0.20 |
 
-Prices may change. Check them on the Anthropic site and correct them in **General settings → AI prices**, otherwise the statistics will be wrong. These numbers do not affect what you are actually charged.
+The list of models shows roughly what 1000 messages cost with your own task. The program refreshes the lists and prices by itself once a day. If a company has changed a price and the program does not know it yet, correct it in **General settings → AI prices**. These numbers do not affect what you are actually charged.
 
-**Where to see the spending.** The **Statistics** button: how much was spent, what one lead cost, a chart by the hour and spending by model. Click a day to see it by the hour, and an hour to see it by the minute. The exact sum is always on the Anthropic site.
+DeepSeek costs twice as much at peak hours on weekdays, and the program counts that. Gemini has a free plan, but on it Google may use the messages to improve its products, and people may read them.
+
+**Where to see the spending.** The **Statistics** button: how much was spent, what one lead cost, a chart by the hour and spending by model. Click a day to see it by the hour, and an hour to see it by the minute. The exact sum is always on the company’s site.
 
 **How to spend less:**
 
 1. Do not turn off the free filters.
-2. Keep Haiku as the first block: it removes most of the messages for pennies.
-3. Do not add Opus without a need.
+2. Keep the cheapest model in the first block, for example Haiku: it removes most of the messages for pennies.
+3. For the second block compare the prices in the list and try the model with the example. The most expensive models are usually not needed here.
 4. Do not turn on checking changed messages again.
 5. Turn off the chats that bring no leads.
 6. Look at **Statistics → Is a cache worth it?** The program works out from your calls what pays off.
-7. Set a spending limit on the Anthropic site.
+7. Set a spending limit on the company’s site.
 
 ## General settings
 
@@ -380,10 +391,10 @@ They open with the cog wheel and apply to all flows.
 | Section | What is inside |
 |---|---|
 | Telegram account | Which account reads the chats, the “Sign in again” button |
-| Anthropic key | Replacing the key |
+| AI keys | The companies’ keys: add, replace, remove |
 | AI prices | Prices for counting the spending |
 | Blacklist | People whose messages you do not need. You can bring them back from here |
-| Computer | Starting with Windows (only in the installed program), not letting the computer sleep (only on Windows) and animations |
+| Computer | Starting with Windows (only in the installed program), not letting the computer sleep and animations |
 
 ## No leads arrive
 
@@ -395,17 +406,20 @@ Go from top to bottom:
    - Empty: check the **Chats** section and whether anybody is writing in those chats now.
    - Many dropped by a block: read the reasons and make the description of your work more precise.
    - Many “No words about renovation or building”: turn off the **Look for** filter.
-   - Many “Waiting to be checked”: a problem with the key or the money on the Anthropic account.
+   - Many “Waiting to be checked”: a problem with the key or the money on the company’s account.
    - There are leads, but nothing in Telegram: check that the bot is not blocked and has not been removed from the group.
-4. **Test it live.** Ask a friend to write from another account in a connected chat: “Looking for a tiler for a bathroom, 6 sq m”. The program skips your own messages from the reading account.
+4. **Test it live.** Ask a friend to write from another account in a connected chat: “Looking for a crew for a turnkey flat renovation, 85 sq m”. The program skips your own messages from the reading account.
 5. **Restart the program** with the icon near the clock: **Quit**, then start it again.
 
 ## Error messages
 
 | Text | What to do |
 |---|---|
-| The Anthropic account has run out of money | Add money. Leads will wait, unless more time has passed than is set in “Check missed messages” |
-| The Anthropic key does not work | Create a new key and replace it in the general settings |
+| Your … balance has run out | Add money at that company. Leads will wait, unless more time has passed than is set in “Check missed messages” |
+| The … key does not work | Create a new key and replace it in the general settings |
+| The model does not follow the answer form | The model cannot cope with the task. Choose another one in the block, the messages will wait |
+| … does not work in your country | Choose another company’s model in the block |
+| The computer did not accept the request to stay awake | Turn sleep off in the computer’s power settings |
 | Checking messages is temporarily unavailable | Nothing, the program will try again by itself |
 | Another running program is already using this bot | One token works in one place only. Close the second copy or create another bot |
 | The bot could not send a lead | Put the bot back in the group or unblock it, then connect it again in the settings of the flow |
@@ -447,7 +461,9 @@ If nothing helped, there is a file called `app.log` with technical errors in the
 
 **I switched the language, but the tasks of the blocks did not change. Why?** They are your texts, and the program does not touch them. A new flow gets its blocks in the language chosen at that moment.
 
-**Can I use ChatGPT or another AI instead of Anthropic?** Not without changing the code.
+**Can I do without Claude?** Yes. Add a key of OpenAI, Gemini, DeepSeek, Grok or OpenRouter and choose their models in the blocks. You can mix them too.
+
+**A new model has come out. Do I have to update the program?** No. Press **Refresh the list** where you choose the model, and it will appear.
 
 **Does it work on a Mac?** Not tested. The program is made for Windows and Linux.
 
@@ -467,9 +483,9 @@ If nothing helped, there is a file called `app.log` with technical errors in the
 | `journal/` | The journal as files: `orders.jsonl`, `dropped.jsonl`, `all.jsonl` |
 | `app.log` | Technical errors |
 
-The Telegram login, the Anthropic key and the bot tokens are kept separately, in the system’s password storage: Credential Manager on Windows, the keyring on Linux.
+The Telegram login, the AI keys and the bot tokens are kept separately, in the system’s password storage: Credential Manager on Windows, the keyring on Linux.
 
-**What leaves the computer:** the texts of messages that passed the free filters go to Anthropic together with your task. Cards go to Telegram. Nothing goes anywhere else.
+**What leaves the computer:** the texts of messages that passed the free filters go, together with your task, to the companies whose models are chosen in the blocks. Cards go to Telegram. Nothing goes anywhere else.
 
 ## Updating, moving and removing
 
@@ -479,9 +495,9 @@ The Telegram login, the Anthropic key and the bot tokens are kept separately, in
 
 **To make a copy.** Quit the program and copy the data folder. It holds messages and your `api_hash`, so keep it somewhere safe.
 
-**To move to another computer.** Copy the data folder there and start the program. The Telegram login and the Anthropic key are not moved, the wizard will ask for them again. Connect the bots again in the settings of each flow. Close the program on the old computer.
+**To move to another computer.** Copy the data folder there and start the program. The Telegram login and the AI keys are not moved, the wizard will ask for them again. Connect the bots again in the settings of each flow. Close the program on the old computer.
 
-**To remove.** Delete the program’s folder and the data folder. In Telegram open **Settings → Devices** and end the program’s session. Delete the key on the Anthropic site. The bot can be deleted at @BotFather with `/deletebot`.
+**To remove.** Delete the program’s folder and the data folder. In Telegram open **Settings → Devices** and end the program’s session. Delete the keys on the companies’ sites. The bot can be deleted at @BotFather with `/deletebot`.
 
 ## For developers
 
@@ -492,6 +508,7 @@ The Telegram login, the Anthropic key and the bot tokens are kept separately, in
 | `parser_core/pipeline.py` | The path of a message: filters, then blocks |
 | `parser_core/filters.py`, `lists.py` | Free filters and lists of words |
 | `parser_core/blocks.py`, `ai.py` | Blocks, default tasks, requests to the AI and prices |
+| `parser_core/providers.py`, `clients.py`, `catalog.py` | The companies, requests to them, fresh lists of models and prices |
 | `parser_core/cards.py`, `delivery.py` | The card and sending it |
 | `parser_core/state.py`, `stats.py` | The SQLite database and the statistics |
 | `parser_core/i18n.py`, `locales/` | Languages. The texts in the code are Russian, the others are tables |

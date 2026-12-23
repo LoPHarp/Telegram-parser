@@ -281,7 +281,6 @@ TEXTS = {
     "За последнюю неделю нейросети ещё не вызывались: советовать пока не из чего.":
         "The AI has not been called in the last week, so there is nothing to base advice on yet.",
     # --- app/pages/card.py ---
-    "Плитка в ванной, 6 кв.м": "Bathroom tiles, 6 sq m",
     "Карточка в Telegram": "Card in Telegram",
     "Фото из сообщения": "Photos from the message",
     "До пяти штук, альбомом.": "Up to five, as an album.",

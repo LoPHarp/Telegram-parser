@@ -44,7 +44,7 @@ def sample_card(template: str, blocks: list[dict]) -> list[str]:
     extra = {k: v for k, v in values.items() if k.startswith(OWN)}
     title = next(
         (v for k, v in extra.items() if k.rpartition(": ")[2] in every("заголовок") and v != "…"),
-        tr("Плитка в ванной, 6 кв.м"),
+        tr("Реновация квартиры под ключ"),
     )
     message = Message(chat_id=123, chat_title=tr("Ремонт и стройка"), msg_id=456,
                       date=int(time.time()) - 300, author_id="1", author_name=tr("Анна"),
