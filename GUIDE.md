@@ -368,7 +368,7 @@ You choose the model. Here are the prices of some of them in December 2026, in d
 | DeepSeek Flash | 0.15 | 0.60 | 0.003 |
 | Grok 4.3 | 1.25 | 2.50 | 0.20 |
 
-The list of models shows roughly what 1000 messages cost with your own task. The program refreshes the lists and prices by itself once a day. If a company has changed a price and the program does not know it yet, correct it in **General settings → AI prices**. These numbers do not affect what you are actually charged.
+The list of models shows roughly what 1000 messages cost with your own task. When you open the list, the program gets fresh models and prices from the companies by itself, at most once a day. If a company has changed a price and the program does not know it yet, correct it in **General settings → AI prices**. These numbers do not affect what you are actually charged.
 
 DeepSeek costs twice as much at peak hours on weekdays, and the program counts that. Gemini has a free plan, but on it Google may use the messages to improve its products, and people may read them.
 
