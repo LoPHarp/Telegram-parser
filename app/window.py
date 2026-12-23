@@ -22,7 +22,7 @@ from .widgets import Dot, LanguageButton, button, label
 from .wizard import Wizard
 
 NAME = N_("Telegram парсер")
-VERSION = "2.0"
+VERSION = "2.1"
 
 # status: (text at the top, colour); {account} is the reading account's name
 STATUSES = {
