@@ -1,7 +1,9 @@
 """Every text of the program exists in every language, and a switch breaks nothing."""
+import ctypes
 import json
 import re
 import string
+from types import SimpleNamespace
 
 import pytest
 from source_texts import source_texts
@@ -172,6 +174,16 @@ def test_system_language(monkeypatch, name, code):
     for variable in ("LC_ALL", "LC_MESSAGES"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("LANG", name)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(), raising=False)  # not Windows
+    assert i18n.system_language() == code
+
+
+@pytest.mark.parametrize(("number", "code"), [
+    (0x0408, "el"), (0x0422, "uk"), (0x0419, "ru"), (0x0407, "en"), (0x0409, "en")])
+def test_system_language_on_windows(monkeypatch, number, code):
+    kernel = SimpleNamespace(GetUserDefaultUILanguage=lambda: number)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
+    monkeypatch.setenv("LANG", "fr_FR.UTF-8")
     assert i18n.system_language() == code
 
 
