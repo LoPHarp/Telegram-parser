@@ -6,6 +6,39 @@ on:
     tags: ["v*"]
 
 jobs:
+  look:  # do all the words fit when drawn with real Windows fonts
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          pip install -r requirements-dev.txt
+          pip install "PySide6-Essentials==6.8.3"
+
+      - name: Words fit into the windows
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python -m pytest -q tests/test_fit.py
+
+      - name: Pictures of all the screens
+        if: always()
+        env:
+          QT_QPA_PLATFORM: windows
+        run: |
+          python -m app.demo pictures/ru ru
+          python -m app.demo pictures/el el
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pictures
+          path: pictures
+
   build:
     runs-on: windows-latest
     steps:

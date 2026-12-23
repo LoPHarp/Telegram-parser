@@ -1,9 +1,12 @@
 """Nothing is cut off or covered, on any screen, in any language, down to the smallest window."""
 import re
+import sys
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontInfo, QGuiApplication
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QLabel,
     QLineEdit,
@@ -81,9 +84,11 @@ def faults(window) -> list[str]:
 @pytest.mark.parametrize("size", [(960, 600), (1180, 800)])
 @pytest.mark.parametrize("code", ["en", "ru", "uk", "el"])
 def test_everything_fits(make, code, size):  # noqa: F811
+    if sys.platform == "win32" and QGuiApplication.platformName() == "offscreen":
+        pytest.skip("without a screen Qt does not see the Windows fonts")
     set_language(code)
     window, engine = make()
-    window.resize(*size)
+    window.setFixedSize(*size)  # fixed: Windows does not stretch a window past a small screen
     found, seen = [], []
 
     def look(name: str) -> None:
@@ -93,4 +98,6 @@ def test_everything_fits(make, code, size):  # noqa: F811
 
     every_screen(window, engine, look)
     assert len(seen) > 30
-    assert not found, "\n".join(found)
+    assert (window.width(), window.height()) == size
+    font = QFontInfo(QApplication.font())
+    assert not found, "\n".join([f"{font.family()}, {font.pixelSize()} px", *found])

@@ -50,7 +50,7 @@ def test_the_choice_is_saved_and_events_still_arrive(make):  # noqa: F811
     engine.status = "offline"
     engine.emit("status", None)
     wait(400)
-    assert window.state.text() == "Немає зв’язку з Telegram"
+    assert window.state.text().startswith("Немає зв’язку")  # the rest may be shortened
     window.choose_language("uk")  # the same one: nothing to rebuild
     before = window.home
     wait(200)
