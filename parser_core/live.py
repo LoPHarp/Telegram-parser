@@ -276,9 +276,10 @@ class Live:
             decision.journal_id = self.state.log(group, decision.reason, decision.detail,
                                                  bot_id=run.config.id)
             self.on_event("problem", ("ai", e))
-            self.say(f"Проверьте ключ Anthropic и баланс: {e}")
+            self.say(f"Проверьте ключ нейросети и баланс: {e}")
         if decision.reason == "pending_ai":
-            self.state.add_retry(_pack(group, missed), int(self.clock()) + 60,
+            self._tell_bad(decision)
+            self.state.add_retry(_pack(group, missed), int(self.clock()) + _pause(decision, 0),
                                  decision.journal_id, run.config.id)
         self._report(run, group, decision)
         self._watch(run, group, decision.reason)
@@ -342,9 +343,11 @@ class Live:
             decision.journal_id = row["id"]
             self.on_event("problem", ("ai", e))
         if decision.reason == "pending_ai":
+            self._tell_bad(decision)
             self.state.rewrite(row["id"], group, "pending_ai", decision.detail, row["verdict"])
             if not self.state.retry_of(row["id"]):
-                self.state.add_retry(_pack(group, missed), now + 60, row["id"], run.config.id)
+                self.state.add_retry(_pack(group, missed), now + _pause(decision, 0), row["id"],
+                                     run.config.id)
             self._report(run, group, decision)
             self.state.commit()
             return
@@ -522,8 +525,8 @@ class Live:
                 decision = Decision("pending_ai", str(e))
                 self.on_event("problem", ("ai", e))
             if decision.reason == "pending_ai":
-                pause = min(60 * 2 ** row["attempts"], 1800)
-                self.state.postpone_retry(row["id"], now + pause)
+                self._tell_bad(decision)
+                self.state.postpone_retry(row["id"], now + _pause(decision, row["attempts"]))
             else:
                 self.state.drop_retry(row["id"])
                 self._report(run, group, decision)
@@ -561,6 +564,10 @@ class Live:
             self.on_event("problem", ("bot", (run.config.id, e)))
             self.say(f"Бот не смог отправить карточку: {e}")
 
+    def _tell_bad(self, decision: Decision) -> None:
+        if decision.bad_model:
+            self.on_event("problem", ("form", decision.bad_model))
+
     def _report(self, run: BotRun, group: Group, decision: Decision) -> None:
         if decision.reason in ("sent", "ai_dropped"):
             self.on_event("ok", "ai")
@@ -569,6 +576,13 @@ class Live:
         clock = time.strftime("%H:%M", time.localtime(group.last_date))
         self.say(f"{clock} «{group.first.chat_title}» → {run.config.name} | "
                  f"{REASONS.get(decision.reason, decision.reason)}: {text}")
+
+
+def _pause(decision: Decision, attempts: int) -> int:
+    """Seconds before the next try. An answer in a wrong form was paid: it is not asked often."""
+    if decision.bad_model:
+        return min(600 * 6 ** min(attempts, 5), 6 * 3600)
+    return min(60 * 2 ** min(attempts, 10), 1800)
 
 
 def _alive(row) -> bool:

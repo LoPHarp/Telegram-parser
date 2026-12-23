@@ -10,12 +10,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parser_core.i18n import tr
+from parser_core.i18n import N_, tr
+from parser_core.providers import COMPANIES
 
 from .. import icons, theme
 from ..setup_steps import KeyStep, LoginStep
-from ..widgets import Clickable, Page, ToggleRow, button, clear, label, plural, row, scrolled
+from ..widgets import (
+    Clickable,
+    Page,
+    ToggleRow,
+    button,
+    card,
+    clear,
+    label,
+    plural,
+    restyle,
+    row,
+    scrolled,
+)
 
+NO_AWAKE = N_("Компьютер не принял эту просьбу и может уснуть. Выключите сон в его настройках "
+              "питания.")
 SECTIONS = ("account", "key", "ai", "black", "computer")
 
 
@@ -51,7 +66,7 @@ class SettingsPage(Page):
         box.addWidget(label(tr("Общие настройки"), "title"))
         box.addWidget(label(tr("Они одинаковые для всех схем."), "muted"))
         box.addSpacing(8)
-        for name, title in (("account", tr("Аккаунт Telegram")), ("key", tr("Ключ Anthropic")),
+        for name, title in (("account", tr("Аккаунт Telegram")), ("key", tr("Ключи нейросетей")),
                             ("ai", tr("Цены нейросетей")),
                             ("black", tr("Чёрный список")), ("computer", tr("Компьютер"))):
             line = Clickable()
@@ -94,6 +109,9 @@ class SettingsPage(Page):
         if name == "ai":
             self.price_note.clear()
             self.core.ask(self, "prices", done=self._show_prices)
+        elif name == "key":
+            self._say_key("")
+            self._close_key()
 
     def close_section(self) -> None:
         self._leave_step()
@@ -128,7 +146,7 @@ class SettingsPage(Page):
         number = len(data["blacklist"])
         for name, text in (
                 ("account", data["account"] or tr("Не подключён")),
-                ("key", tr("Сохранён") if data["has_key"] else tr("Нет ключа")),
+                ("key", ", ".join(data["keys"]) or tr("Нет ключа")),
                 ("black", f"{number} {plural(number, 'человек', 'человека', 'человек')}"
                  if number else tr("Пусто"))):
             self.values[name].setText(text)
@@ -163,26 +181,98 @@ class SettingsPage(Page):
 
     def _key(self) -> QWidget:
         area, box = self._section(
-            tr("Ключ Anthropic"),
-            tr(
-                "По нему нейросети читают сообщения. Расходы и пополнение счёта "
-                "смотрите на сайте Anthropic."
-            ),
-        )
-        step = self.steps["key"] = KeyStep(self.core)
-        step.done.connect(self._step_done)
+            tr("Ключи нейросетей"),
+            tr("По ключу программа обращается к моделям компании, деньги списываются с вашего "
+               "счёта у неё. Добавьте одну компанию или несколько: у каждого блока схемы может "
+               "быть своя модель. Ключи лежат в хранилище паролей этого компьютера."))
+        self.key_note = label("", "good", wrap=True)
+        self.key_note.hide()
+        box.addWidget(self.key_note)
+        self.key_list = QWidget()
+        self.key_lines = QVBoxLayout(self.key_list)
+        self.key_lines.setContentsMargins(0, 0, 0, 0)
+        self.key_lines.setSpacing(10)
+        box.addWidget(self.key_list)
+        self.key_form = QWidget()
+        inside = QVBoxLayout(self.key_form)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.setSpacing(14)
+        self.key_title = label("", "section")
+        inside.addWidget(self.key_title)
+        step = self.steps["key"] = KeyStep(self.core, choice=False)
+        step.done.connect(self._key_saved)
         step.hide()
-        box.addLayout(row(button(tr("Заменить ключ"), "", lambda: self._start_step("key")), None))
-        box.addSpacing(10)
-        box.addWidget(step)
+        inside.addWidget(step)
+        inside.addLayout(row(button(tr("Отмена"), "small", self._close_key), None))
+        self.key_form.hide()
+        box.addWidget(self.key_form)
         box.addStretch()
         return area
+
+    def _show_keys(self, companies: list[dict]) -> None:
+        clear(self.key_lines)
+        for c in companies:
+            state = tr("Ключ сохранён") if c["has_key"] else tr("Ключа нет")
+            if c["has_key"] and c["used"]:
+                state += " · " + tr("нужен схемам: {}", ", ".join(c["used"]))
+            head = QHBoxLayout()
+            head.setSpacing(10)
+            texts = QVBoxLayout()
+            texts.setSpacing(2)
+            texts.addWidget(label(c["name"], "strong"))
+            texts.addWidget(label(state, "good" if c["has_key"] else "faint", wrap=True))
+            head.addLayout(texts, 1)
+            if c["has_key"] and not c["used"]:
+                head.addWidget(button(tr("Убрать"), "small",
+                                      lambda i=c["id"], n=c["name"]: self._drop_key(i, n)),
+                               0, Qt.AlignTop)
+            head.addWidget(button(tr("Заменить") if c["has_key"] else tr("Добавить"), "small",
+                                  lambda i=c["id"]: self.open_key(i)), 0, Qt.AlignTop)
+            holder = QWidget()
+            holder.setLayout(head)
+            head.setContentsMargins(0, 0, 0, 0)
+            self.key_lines.addWidget(card(holder, label(c["note"], "muted", wrap=True)))
+
+    def open_key(self, company: str) -> None:
+        """The form for one company's key, in place of the list."""
+        self._say_key("")
+        self.key_title.setText(COMPANIES[company].name)
+        self.steps["key"].set_company(company)
+        self.key_list.hide()
+        self.key_form.show()
+        self._start_step("key")
+
+    def _close_key(self) -> None:
+        self._leave_step()
+        self.key_form.hide()
+        self.key_list.show()
+        self.core.ask(self, "companies", done=self._show_keys)
+        self.refresh()
+
+    def _key_saved(self) -> None:
+        name = self.steps["key"].company.name
+        self._close_key()
+        self._say_key(tr("Ключ {} сохранён. Его модели можно выбрать в блоках схем.", name))
+
+    def _say_key(self, text: str, kind: str = "good") -> None:
+        restyle(self.key_note, kind)
+        self.key_note.setText(text)
+        self.key_note.setVisible(bool(text))
+
+    def _drop_key(self, company: str, name: str) -> None:
+        def done(_) -> None:
+            self._close_key()
+            self._say_key(tr("Ключ {} убран.", name))
+
+        self.core.ask(self, "delete_key", company, done=done,
+                      failed=lambda text: self._say_key(text, "error"))
 
     def _ai(self) -> QWidget:
         area, box = self._section(
             tr("Цены нейросетей"),
             tr("По этим ценам программа считает расходы в статистике и советует, нужен ли кэш. "
-               "Цены в долларах за миллион токенов; если Anthropic их поменяет, исправьте здесь."))
+               "Они в долларах за миллион токенов. Здесь модели, которые работают в схемах; если "
+               "компания поменяет цену, её можно исправить."))
         self.price_grid = QGridLayout()
         self.price_grid.setHorizontalSpacing(14)
         self.price_grid.setVerticalSpacing(8)
@@ -198,10 +288,12 @@ class SettingsPage(Page):
         for column, title in enumerate(["", *names.values()]):
             self.price_grid.addWidget(label(title, "faint", wrap=True), 0, column)
         for line, (model, prices) in enumerate(data["models"].items(), 1):
-            self.price_grid.addWidget(label(prices["name"], "strong"), line, 0)
+            self.price_grid.addWidget(label(prices["name"], "strong", wrap=True), line, 0)
             edits = {}
             for column, key in enumerate(names, 1):
-                edit = QLineEdit(f"{prices[key]:g}")
+                if key.startswith("write") and not prices["claude"]:
+                    continue  # nothing is written into the cache by our word there
+                edit = QLineEdit(f"{prices[key]:g}" if key in prices else "")
                 edit.setMaximumWidth(110)
                 edits[key] = edit
                 self.price_grid.addWidget(edit, line, column)
@@ -218,9 +310,7 @@ class SettingsPage(Page):
             restyle_note("error", text)
 
         def restyle_note(kind: str, text: str) -> None:
-            self.price_note.setProperty("kind", kind)
-            self.price_note.style().unpolish(self.price_note)
-            self.price_note.style().polish(self.price_note)
+            restyle(self.price_note, kind)
             self.price_note.setText(text)
 
         self.core.ask(self, "set_prices", model, values, done=saved, failed=failed)
@@ -268,6 +358,9 @@ class SettingsPage(Page):
                                    "компьютер слабый."))
         self.moving.changed.connect(self._set_animations)
         box.addWidget(self.awake)
+        self.awake_note = label(tr(NO_AWAKE), "warn", wrap=True)
+        self.awake_note.hide()
+        box.addWidget(self.awake_note)
         box.addWidget(self.moving)
         box.addStretch()
         return area
@@ -275,6 +368,10 @@ class SettingsPage(Page):
     def _set_awake(self, on: bool) -> None:
         self.keep_awake.emit(on)
         self._save(keep_awake=on)
+
+    def show_awake(self, held: bool) -> None:
+        """held: False if the computer was asked not to fall asleep and did not agree."""
+        self.awake_note.setVisible(not held)
 
     def _set_animations(self, on: bool) -> None:
         self.animations.emit(on)

@@ -102,7 +102,7 @@ class Config:
     language: str = ""  # en, ru, uk or el; empty: not chosen yet, see saved_language
     keep_awake: bool = True  # do not let the computer fall asleep
     animations: bool = True  # the moving background and other quiet movement in the window
-    # USD per million tokens by model: see ai.DEFAULT_PRICES; empty means those
+    # USD per million tokens by model, as the user corrected them: see providers.DEFAULT_PRICES
     model_prices: dict[str, dict[str, float]] = field(default_factory=dict)
     account_name: str = ""  # the reading account, shown at the top of the window
     bots: list[BotConfig] = field(default_factory=list)

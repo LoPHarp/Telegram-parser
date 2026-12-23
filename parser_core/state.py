@@ -226,8 +226,9 @@ class State:
     # --- every call to a model ---
 
     def add_call(self, ts: int, bot_id: str, journal_id: int | None, block: int, call,
-                 cost: float, passed: bool, rerun: str = "") -> None:
-        """rerun: "" for the first check, "edit" or "glue" for a repeated one."""
+                 cost: float | None, passed: bool, rerun: str = "") -> None:
+        """rerun: "" for the first check, "edit" or "glue" for a repeated one, "bad" for a call
+        that gave nothing. cost: None when the model's price is not known."""
         self.db.execute(
             "INSERT INTO calls (ts, bot_id, journal_id, block, model, input, output, cache_read,"
             " cache_write, ttl, prefix_chars, cost, passed, rerun)"

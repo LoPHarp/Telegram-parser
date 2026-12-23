@@ -9,7 +9,7 @@ from parser_core.stats import GAPS, model_name
 
 from .. import motion
 from ..charts import NEUTRAL, Columns, Dot, Rows, model_color
-from ..widgets import Page, button, card, clear, label, plural, row, spaced
+from ..widgets import Flow, Page, button, card, clear, label, plural, row, spaced
 
 PERIODS = (("today", N_("Сегодня")), ("week", N_("Неделя")), ("all", N_("Всё время")))
 # one text for all of them: translators see the whole row
@@ -88,13 +88,11 @@ class Chart(QWidget):
             item.setCheckable(True)
         box.addLayout(row(self.back, self.earlier, self.title, self.later, None,
                           *self.measure_buttons.values()))
-        self.legend = QHBoxLayout()
-        self.legend.setSpacing(8)
+        self.legend = Flow(18)
         self.hint = label("", "faint")
         line = QHBoxLayout()
-        line.addLayout(self.legend)
-        line.addStretch()
-        line.addWidget(self.hint)
+        line.addLayout(self.legend, 1)
+        line.addWidget(self.hint, 0, Qt.AlignTop)
         box.addLayout(line)
         self.bars = Columns()
         self.bars.picked.connect(self.pick)
@@ -180,9 +178,10 @@ class Chart(QWidget):
         models = self.data["models"]
         clear(self.legend)
         for model in models:
-            self.legend.addWidget(Dot(model_color(model)))
-            self.legend.addWidget(label(model_name(model), "muted"))
-            self.legend.addSpacing(10)
+            entry = QWidget()
+            entry.setLayout(row(Dot(model_color(model)), label(model_name(model), "muted")))
+            entry.layout().setContentsMargins(0, 0, 0, 0)
+            self.legend.addWidget(entry)
         money_shown = self.measure == "cost"
         self.bars.show_columns(
             [self._column(b) for b in self.data["buckets"]],

@@ -5,8 +5,9 @@ from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from parser_core.i18n import N_, tr
+from parser_core.providers import COMPANIES
 
-from .widgets import button, label, restyle, row
+from .widgets import Flow, button, label, restyle, row
 
 
 def field(placeholder: str, secret: bool = False) -> QLineEdit:
@@ -295,25 +296,55 @@ class BotStep(Step):
 
 
 class KeyStep(Step):
-    title = N_("Ключ Anthropic")
-    text = N_("По нему программа читает смысл сообщений и отличает заказы от болтовни. "
-              "Ключ создаётся на сайте Anthropic, там же пополняется счёт.")
+    """A key of one company. In the wizard the user first says which one."""
+
+    title = N_("Ключ нейросети")
+    text = N_("Нейросеть читает смысл сообщений и отличает заказы от болтовни. Выберите "
+              "компанию: ключ создаётся на её сайте, там же пополняется счёт. Ключи других "
+              "компаний можно добавить потом.")
+
+    def __init__(self, core, choice: bool = True):
+        self.choice = choice
+        self.company = COMPANIES["anthropic"]
+        super().__init__(core)
+        self.set_company("anthropic")
 
     def build(self) -> None:
-        self.box.addLayout(row(button(tr("Открыть сайт Anthropic"), "", lambda: open_link(
-            "https://console.anthropic.com/settings/keys")), None))
+        self.chips = {}
+        if self.choice:
+            line = Flow()
+            for company in COMPANIES.values():
+                chip = button(company.name, "chip", lambda c=company.id: self.set_company(c))
+                chip.setCheckable(True)
+                self.chips[company.id] = chip
+                line.addWidget(chip)
+            self.box.addLayout(line)
+        self.about = label("", "muted", wrap=True)
+        self.box.addWidget(self.about)
+        self.site = button("", "", lambda: open_link(self.company.site))
+        self.box.addLayout(row(self.site, None))
         self.key = field(tr("Ключ"), secret=True)
         self.key.returnPressed.connect(self.save)
         self.box.addWidget(self.key)
         self.next = button(tr("Проверить и сохранить"), "main", self.save)
         self.box.addLayout(row(self.next, None))
 
+    def set_company(self, company: str) -> None:
+        self.company = COMPANIES[company]
+        for name, chip in self.chips.items():
+            chip.setChecked(name == company)
+        self.about.setText(tr(self.company.note))
+        self.site.setText(tr("Открыть сайт {}", self.company.name))
+        self.key.clear()
+        self.error.clear()
+
     def save(self) -> None:
         if not self.key.text().strip():
             return
         self.error.clear()
         self.next.setEnabled(False)
-        self.core.ask(self, "set_key", self.key.text(), done=self._saved, failed=self._failed)
+        self.core.ask(self, "set_key", self.key.text(), self.company.id, done=self._saved,
+                      failed=self._failed)
 
     def _saved(self, _) -> None:
         self.key.clear()

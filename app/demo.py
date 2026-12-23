@@ -12,13 +12,15 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from parser_core.ai import Call
-from parser_core.blocks import default_blocks
+from parser_core.blocks import Block, default_blocks, estimate_cost
 from parser_core.cards import CardSettings
-from parser_core.config import Config
+from parser_core.catalog import Catalog
+from parser_core.config import BotConfig, Config
 from parser_core.engine import Engine, UserError
 from parser_core.i18n import set_language, tr
 from parser_core.lists import KEYWORDS
 from parser_core.models import Group, Message
+from parser_core.providers import COMPANIES
 from parser_core.state import State
 
 from . import system, theme
@@ -30,6 +32,11 @@ def _row(number, minutes, author, chat, text, title="", reason="", sent=False):
     return {"id": number, "date": int(time.time()) - minutes * 60, "author": author,
             "chat": chat, "text": text, "title": title, "sent": sent, "can_correct": not sent,
             "reason": reason or tr("Заказ, прислан вам")}
+
+
+# the schemes ask models of different companies: every block may have its own
+CHAINS = {"a": ("claude-haiku-5-5", "openai:gpt-6.1-terra"),
+          "b": ("google:gemini-3.5-flash-lite", "claude-sonnet-5-6")}
 
 
 def _bot(bot_id, name, chats, sent, active=True, has_bot=True, read=0):
@@ -58,13 +65,16 @@ def _bot(bot_id, name, chats, sent, active=True, has_bot=True, read=0):
         "recheck_changes": False,
         "splice_max_seconds": 300,
         "splice_max_messages": 5,
+        "new_model": COMPANIES["anthropic"].cheap,
         "blocks": [
             b.dump()
             for b in default_blocks(
                 tr(
-                    "Берём любой ремонт, стройку и монтаж: электрика, сантехника, плитка, двери, "
-                    "мебель.\nНе берём: уборку и перевозки."
-                )
+                    "Берём объекты под ключ: реновация, реставрация, строительство домов, "
+                    "отделка квартир и офисов.\nНе берём: мелкий ремонт на час, уборку и "
+                    "перевозки."
+                ),
+                *CHAINS.get(bot_id, CHAINS["a"]),
             )
         ],
     }
@@ -78,12 +88,11 @@ class DemoEngine:
             "keep_awake": True,
             "animations": True,
             "account": tr("Бригада"),
-            "has_key": True,
             "blacklist": [("user1", tr("Мастер на час 24/7")), ("user2", tr("Ремонт Люкс"))],
         }
         self.bots = [_bot("a", tr("Заказы"), {0, 1, 2, 7}, 128, read=48_312),
                      _bot("b", tr("Крупные объекты"), {0, 4}, 1_204, read=1_204_517),
-                     _bot("c", tr("Мелкий ремонт"), {2, 3}, 0, active=False),
+                     _bot("c", tr("Реставрация"), {2, 3}, 0, active=False),
                      _bot("d", tr("Новая схема"), set(), 0, has_bot=False)]
         self.rows = [
             _row(
@@ -91,8 +100,9 @@ class DemoEngine:
                 12,
                 tr("Анна К."),
                 tr("Ремонт и стройка"),
-                tr("Нужна бригада для полного ремонта трешки, материалы закуплены"),
-                tr("Ремонт квартиры под ключ"),
+                tr("Купили старый дом, ищем бригаду на реновацию под ключ. Проект готов, "
+                   "начать хотим весной"),
+                tr("Реновация дома под ключ"),
                 sent=True,
             ),
             _row(
@@ -108,8 +118,8 @@ class DemoEngine:
                 41,
                 tr("Игорь"),
                 tr("Работа и услуги"),
-                tr("Разводка проводки с нуля в двухэтажном коттедже"),
-                tr("Нужен электрик в новый дом"),
+                tr("Строим коттедж 180 кв.м, нужен подрядчик: фундамент, коробка, кровля"),
+                tr("Построить коттедж 180 м²"),
                 sent=True,
             ),
             _row(
@@ -130,8 +140,8 @@ class DemoEngine:
                 130,
                 tr("Мария"),
                 tr("Соседи"),
-                tr("Замена двух старых смесителей на новые, работа на час-два"),
-                tr("Заменить смесители в ванной"),
+                tr("Посоветуйте, кто возьмётся за реставрацию фасада: дом 1930-х, лепнина и окна"),
+                tr("Реставрация фасада старого дома"),
                 sent=True,
             ),
             _row(
@@ -150,6 +160,16 @@ class DemoEngine:
         self.forum_topics = [(1, "General"), (7, tr("Заказы")), (9, tr("Тесты"))]
         self.config = Config()
         self.state = _made_up_calls()
+        self.catalog = Catalog()  # what is built in: the real lists are not asked
+        self.secrets = {COMPANIES[c].secret: "demo" for c in ("anthropic", "openai", "google")}
+        self.live = None
+        self._tell_blocks()
+
+    def _tell_blocks(self) -> None:
+        """The real code looks for the schemes and their models in the settings."""
+        self.config.bots = [BotConfig(id=b["id"], name=b["name"],
+                                      blocks=[Block.load(x) for x in b["blocks"]])
+                            for b in self.bots]
 
     def _find(self, bot_id):
         for bot in self.bots:
@@ -164,13 +184,32 @@ class DemoEngine:
     timeline = Engine.timeline
     cache_advice = Engine.cache_advice
     prices = Engine.prices
+    companies, models = Engine.companies, Engine.models
+    _keys, _prices, _users_of = Engine._keys, Engine._prices, Engine._users_of
 
     async def set_prices(self, model, values):
         try:
-            clean = {k: float(str(v).replace(",", ".")) for k, v in values.items()}
+            clean = {k: float(str(v).replace(",", ".")) for k, v in values.items() if str(v)}
         except ValueError:
             raise UserError(tr("Нужно число, например 0.10.")) from None
         self.config.model_prices[model] = self.config.model_prices.get(model, {}) | clean
+
+    async def refresh_models(self, force=False):
+        return ""
+
+    async def try_block(self, blocks, index):
+        await asyncio.sleep(0.8)
+        block = Block.load(blocks[index])
+        samples = {"bool": tr("да"), "number": "0.9", "choice": ""}
+        named = {tr("заголовок"): tr("Реновация квартиры под ключ"),
+                 tr("суть"): tr("85 кв.м: перегородки, электрика, санузел, полы. Старт в феврале"),
+                 tr("вид работ"): tr("реновация")}
+        lines = [f"{f.name}: " + (named.get(f.name) or (f.options[0] if f.options else
+                                                       samples.get(f.kind, tr("нет данных"))))
+                 for f in block.fields]
+        return {"text": "\n".join(lines) if block.use_fields else tr("Нужна реновация под ключ"),
+                "error": "", "refused": False, "passed": True, "why": "", "seconds": 1.4,
+                "cost": estimate_cost([block], 1, 250, self._prices())}
 
     async def set_cache(self, model, mode):
         return 1
@@ -205,6 +244,7 @@ class DemoEngine:
             if not block["prompt"].strip():
                 raise UserError(tr("Блок {}: напишите задание для нейросети.", number))
         self._find(bot_id)["blocks"] = blocks
+        self._tell_blocks()
         self.emit("bots")
 
     async def recheck_find(self, bot_id, days):
@@ -264,7 +304,7 @@ class DemoEngine:
         return dict.fromkeys(("api", "login", "key", "bot"), self.ready)
 
     async def settings(self):
-        return self.values
+        return self.values | {"keys": [COMPANIES[c].name for c in self._keys()]}
 
     async def set_language(self, code):
         set_language(code)
@@ -316,7 +356,11 @@ class DemoEngine:
 
     async def cancel_setup(self): ...
 
-    async def set_key(self, key): ...
+    async def set_key(self, key, company="anthropic"):
+        self.secrets[COMPANIES[company].secret] = key
+
+    async def delete_key(self, company):
+        self.secrets.pop(COMPANIES[company].secret)
 
 
 def _made_up_entry(state: State, ts: int, order: bool) -> int:
@@ -327,7 +371,8 @@ def _made_up_entry(state: State, ts: int, order: bool) -> int:
 
 
 def _made_up_calls() -> State:
-    """Three days of work: Haiku looks at a message every few minutes, Sonnet more rarely."""
+    """Three days of work: the first model of a scheme looks at a message every few minutes,
+    the second one more rarely."""
     import random
 
     state, now, rnd = State(), int(time.time()), random.Random(7)
@@ -337,14 +382,16 @@ def _made_up_calls() -> State:
         ts += rnd.randint(40, 400) if 8 <= hour < 22 else rnd.randint(600, 3000)
         seeking = rnd.random() < 0.15
         entry = _made_up_entry(state, ts, seeking)
-        haiku = Call("claude-haiku-5-5", 700, 20, 0, 0, "5m", 900)
-        state.add_call(ts, "a", entry, 1, haiku, haiku.cost(), seeking)
+        scheme = "b" if rnd.random() < 0.3 else "a"
+        cheap, smart = CHAINS[scheme]
+        first = Call(cheap, 700, 20, 0, 0, "5m" if scheme == "a" else "none", 900)
+        state.add_call(ts, scheme, entry, 1, first, first.cost(), seeking)
         if seeking:
-            sonnet = Call("claude-sonnet-5-5", 3200, 180, 0, 0, "none", 6000)
-            state.add_call(ts + 3, "a", entry, 2, sonnet, sonnet.cost(), rnd.random() < 0.4)
+            second = Call(smart, 3200, 180, 0, 0, "none", 6000)
+            state.add_call(ts + 3, scheme, entry, 2, second, second.cost(), rnd.random() < 0.4)
             if rnd.random() < 0.25:
-                state.add_call(ts + 200, "a", entry, 2, sonnet, sonnet.cost(), True, "edit")
-                state.add_change(ts + 200, "a", 1, "edit", "sent", "sent", 2)
+                state.add_call(ts + 200, scheme, entry, 2, second, second.cost(), True, "edit")
+                state.add_change(ts + 200, scheme, 1, "edit", "sent", "sent", 2)
     for before, after, block in (("ai_dropped", "sent", 1), ("ai_dropped", "ai_dropped", 2),
                                  ("too_short", "sent", 0)):
         state.add_change(now - 5000, "a", 2, "glue", before, after, block)
@@ -387,7 +434,7 @@ def every_screen(window: Window, engine: DemoEngine, shot) -> None:
     window.open_home()
     window._refresh_status()
     shot("01-home")
-    engine.problem = tr("На счёте Anthropic закончились деньги. Заказы подождут пополнения.")
+    engine.problem = tr("На счёте {} закончились деньги. Заказы подождут пополнения.", "Claude")
     window._refresh_status()
     shot("02-home-problem")
     engine.problem = ""
@@ -410,6 +457,16 @@ def every_screen(window: Window, engine: DemoEngine, shot) -> None:
     shot("08b-block-first")
     window.bot.blocks.open_block(1)
     shot("08c-block-second")
+    window.bot.blocks.editor.try_model()
+    wait(900)
+    shot("08d-block-tried")
+    window.bot.blocks.editor.pick_model.emit()
+    shot("08e-models")
+    window.bot.blocks.picker.show_company("google")
+    shot("08f-models-one-company")
+    window.bot.blocks._model_picked("google:gemini-3.8-flash")
+    shot("08g-block-other-company")
+    window.bot.blocks._model_picked(CHAINS["a"][1])
     window.bot.open(5)
     window.bot.settings.start_connecting()
     shot("11b-bot-connect")
@@ -418,6 +475,13 @@ def every_screen(window: Window, engine: DemoEngine, shot) -> None:
     for number, name in enumerate(window.settings.sections, 13):
         window.open_settings(name)
         shot(f"{number}-settings-{name}")
+    window.open_settings("key")
+    window.settings.open_key("google")
+    shot("16b-settings-new-key")
+    window.settings.show_awake(False)
+    window.settings.open("computer")
+    shot("16c-settings-may-sleep")
+    window.settings.show_awake(True)
     window.open_settings()
     shot("17-settings")
     window.open_settings("account")
@@ -443,7 +507,7 @@ def main() -> int:
         set_language(sys.argv[2])
     engines = []
     core = Core(lambda emit: engines.append(DemoEngine(emit)) or engines[0])
-    window = Window(core, NoAutostart())
+    window = Window(core, NoAutostart(), lambda on: True)
     core.start()
     if len(sys.argv) > 1:
         window.resize(1180, 800)

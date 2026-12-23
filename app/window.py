@@ -39,9 +39,10 @@ STATUSES = {
 class Window(QWidget):
     quit = Signal()
 
-    def __init__(self, core, autostart):
+    def __init__(self, core, autostart, keep_awake=system.keep_awake):
         super().__init__()
         self.core = core
+        self._keep_awake = keep_awake
         self.setObjectName("window")
         self.setAttribute(Qt.WA_StyledBackground)
         self.setWindowTitle(tr(NAME))
@@ -93,6 +94,7 @@ class Window(QWidget):
         self.new_bot.created.connect(self._bot_created)
         self.bot.back.connect(self.open_home)
         self.settings.back.connect(self.open_home)
+        self.bot.blocks.open_keys.connect(self._open_key)
         self.stats.back.connect(self.open_home)
         self.stats.open_cache.connect(lambda: self._go(self.cache))
         self.cache.back.connect(lambda: self._go(self.stats))
@@ -224,6 +226,10 @@ class Window(QWidget):
         if section:
             self.settings.open(section)
 
+    def _open_key(self, company: str) -> None:
+        self.open_settings("key")
+        self.settings.open_key(company)
+
     def _bot_created(self, bot_id: str) -> None:
         """A new scheme goes straight to connecting its Telegram bot."""
         self.open_bot(bot_id, 5)
@@ -275,7 +281,8 @@ class Window(QWidget):
         self._apply_awake()
 
     def _apply_awake(self) -> None:
-        system.keep_awake(self._awake and self.status not in ("idle", "setup"))
+        wanted = self._awake and self.status not in ("idle", "setup")
+        self.settings.show_awake(self._keep_awake(wanted) or not wanted)
 
     # --- the tray ---
 

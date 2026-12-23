@@ -11,11 +11,12 @@ from pathlib import Path
 from .account import login, set_api, single_instance
 from .ai import AI, AIConfigError
 from .bot import BotError, BotUnavailable
-from .config import Config, get_api_key, load_config, save_config, set_api_key
+from .config import Config, Secrets, get_api_key, load_config, save_config, set_api_key
 from .export_reader import find_exports
 from .measure import measure_ai, measure_free, read_labels
 from .paths import OLD_CONFIG, OLD_STATE, default
 from .pipeline import REASONS, Pipeline
+from .providers import COMPANIES
 from .sample import collect, iter_groups, write_sample
 from .state import State
 
@@ -24,12 +25,15 @@ LIVE_DB = default("state.db", OLD_STATE)
 
 
 def make_ai(config: Config) -> AI:
-    import anthropic
+    from .engine import make_ai as with_keys
 
-    key = get_api_key()
-    if not key:
-        sys.exit("Нет ключа Anthropic. Выполните: python -m parser_core set-key")
-    return AI(anthropic.AsyncAnthropic(api_key=key))
+    secrets = Secrets()
+    keys = {name: secrets.get(company.secret) for name, company in COMPANIES.items()}
+    keys["anthropic"] = get_api_key()  # it may also come from the environment
+    keys = {name: key for name, key in keys.items() if key}
+    if not keys:
+        sys.exit("Нет ключа нейросети. Выполните: python -m parser_core set-key")
+    return with_keys(keys)
 
 
 def exports(args) -> list[Path]:

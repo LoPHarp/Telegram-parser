@@ -4,7 +4,7 @@ import json
 import time
 from dataclasses import asdict, dataclass
 
-from .ai import AI, AIUnavailable
+from .ai import AI, AIBadAnswer, AIConfigError, AIUnavailable
 from .blocks import (Answer, Block, answer_values, as_text, message_values, passes,
                      render_prompt, title_of)
 from .config import BotConfig
@@ -52,8 +52,10 @@ class Decision:
     steps: list[Step] | None = None
     journal_id: int | None = None
     values: dict | None = None  # the blocks' answers, for the card's marks
-    calls: list | None = None  # (block number, ai.Call, passed) of the requests made now
+    # (block number, ai.Call, passed or None for an answer in a wrong form) of the requests now
+    calls: list | None = None
     from_block: int = 0  # the first block asked now (0: the free filters ran too)
+    bad_model: str = ""  # with "pending_ai": this model answers, but not in the right form
 
 
 class Pipeline:
@@ -146,7 +148,8 @@ class Pipeline:
         prices = getattr(self.ai, "prices", None)
         for number, call, passed in decision.calls or ():
             self.state.add_call(int(self.clock()), self.config.id, decision.journal_id, number,
-                                call, call.cost(prices), passed, rerun)
+                                call, call.cost(prices), bool(passed),
+                                "bad" if passed is None else rerun)
 
     async def recheck(self, group: Group, journal_id: int | None) -> Decision:
         """Repeats only the AI stages: the free filters already passed."""
@@ -178,11 +181,17 @@ class Pipeline:
                 old = kept[number - 1]
                 answer = Answer(old["answer"], old.get("fields"), old.get("refused", False))
             else:
+                bad: list = []
                 try:
-                    answer = await self._retry(self.ai.ask, block,
-                                               render_prompt(block.prompt, values))
+                    answer = await self._ask(block, render_prompt(block.prompt, values), bad)
                 except AIUnavailable as e:
-                    return Decision("pending_ai", str(e), calls=calls, from_block=start + 1)
+                    calls += [(number, call, None) for call in bad]
+                    return Decision("pending_ai", str(e), calls=calls, from_block=start + 1,
+                                    bad_model=getattr(e, "model", ""))
+                except AIConfigError:  # the caller keeps the message; what was paid is counted
+                    self._save_calls(Decision("", calls=[(n, c, None) for n, c, _ in calls]), "")
+                    raise
+                calls += [(number, call, None) for call in bad]
             answers.append((block, answer))
             steps.append(Step(block.name, block.model, answer.text, answer.data, answer.refused))
             values |= answer_values(number, block, answer)
@@ -197,13 +206,22 @@ class Pipeline:
         return Decision("sent", title_of(answers, group.text), steps, values=answers_only,
                         calls=calls, from_block=start + 1)
 
-    async def _retry(self, call, *args):
-        for delay in self.retry_delays:
+    async def _ask(self, block: Block, prompt: str, bad: list) -> Answer:
+        """Repeats what failed for a while. bad: gets the calls that were paid for nothing."""
+        delays, repeated = list(self.retry_delays), False
+        while True:
             try:
-                return await call(*args)
+                return await self.ai.ask(block, prompt)
+            except AIBadAnswer as e:  # every try costs money: only one more
+                if e.call is not None:
+                    bad.append(e.call)
+                if repeated:
+                    raise
+                repeated = True
             except AIUnavailable:
-                await asyncio.sleep(delay)
-        return await call(*args)
+                if not delays:
+                    raise
+                await asyncio.sleep(delays.pop(0))
 
 
 def _verdict(decision: Decision) -> str | None:

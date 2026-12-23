@@ -26,8 +26,6 @@ TEXTS = {
     # --- app/core.py ---
     "Что-то пошло не так. Попробуйте ещё раз.": "Something went wrong. Please try again.",
     # --- app/demo.py ---
-    "На счёте Anthropic закончились деньги. Заказы подождут пополнения.":
-        "Your Anthropic balance has run out. Leads will wait until you top it up.",
     "Ремонт": "Renovation",
     "Анна": "Anna",
     "Нужен мастер": "Looking for a handyman",
@@ -42,22 +40,15 @@ TEXTS = {
     "Это выдуманные данные, файлов у них нет.": "This is made-up data, so there are no files.",
     "Заказы": "Leads",
     "Крупные объекты": "Large projects",
-    "Мелкий ремонт": "Small repairs",
     "Новая схема": "New flow",
     "Анна К.": "Anna K.",
     "Ремонт и стройка": "Homes and Renovation",
-    "Нужна бригада для полного ремонта трешки, материалы закуплены":
-        "Looking for a crew to fully renovate a 3-bedroom flat, materials already bought",
-    "Ремонт квартиры под ключ": "Full flat renovation",
     "Олег": "Oliver",
     "Соседи": "Neighbours",
     "Всем доброе утро! Подскажите, где поменять деньги?":
         "Good morning everyone! Where can I exchange some money?",
     "Игорь": "George",
     "Работа и услуги": "Jobs and Services",
-    "Разводка проводки с нуля в двухэтажном коттедже":
-        "New wiring from scratch in a two-storey house",
-    "Нужен электрик в новый дом": "Electrician needed for a new house",
     "Мастер на час": "Handyman Pro",
     ("Предлагаем все виды ремонта. Скидки! Выезд бесплатный. Работаем без выходных по всему "
      "городу, опыт больше десяти лет, есть отзывы и фотографии работ. Пишите в любое время, "
@@ -67,9 +58,6 @@ TEXTS = {
          "available. Write at any time, we answer right away and will price your renovation "
          "in five minutes."),
     "Мария": "Maria",
-    "Замена двух старых смесителей на новые, работа на час-два":
-        "Replace two old taps with new ones, an hour or two of work",
-    "Заменить смесители в ванной": "Replace the bathroom taps",
     "Елена": "Helen",
     "Мамы района": "Local Mums",
     "Ищу няню на вечер пятницы": "Looking for a babysitter for Friday evening",
@@ -78,10 +66,6 @@ TEXTS = {
     "Напишите название схемы.": "Enter a name for the flow.",
     "Напишите, что будет в карточке.": "Write what the card should contain.",
     "Название не может быть пустым.": "The name cannot be empty.",
-    ("Берём любой ремонт, стройку и монтаж: электрика, сантехника, плитка, двери, "
-     "мебель.\nНе берём: уборку и перевозки."):
-        ("We take any renovation, building and installation work: electrics, plumbing, "
-         "tiling, doors, furniture.\nWe do not take: cleaning and removals."),
     "Мастер на час 24/7": "Handyman 24/7",
     "Ремонт Люкс": "Renovation Deluxe",
     "Человек не ищет исполнителя": "Not looking for a contractor",
@@ -95,10 +79,6 @@ TEXTS = {
     "Барахолка": "Flea Market",
     "Земляки": "Expats",
     # --- app/pages/blocks.py ---
-    ("Добрый день! Нужно положить плитку в ванной, примерно 6 кв.м. Материал уже есть. "
-     "Бюджет около 600. Пишите в личку."):
-        ("Hello! I need tiles laid in a bathroom, about 6 sq m. I already have the "
-         "materials. Budget around 600. Please message me."),
     ("Этот блок ничего не отсеивает: все сообщения пойдут дальше, к следующей нейросети. "
      "Чтобы отсеивать, включите «Ответ по полям» и добавьте условие."):
         ("This block filters nothing: every message goes on to the next AI. To filter, turn "
@@ -421,16 +401,7 @@ TEXTS = {
     "Аккаунт Telegram": "Telegram account",
     "С него программа читает чаты. Писать от его имени она не умеет.":
         "The program reads chats from this account. It cannot write on its behalf.",
-    "Ключ Anthropic": "Anthropic key",
-    "По нему нейросети читают сообщения. Расходы и пополнение счёта смотрите на сайте Anthropic.":
-        ("The AI models use it to read messages. See your spending and top up on the "
-         "Anthropic website."),
     "Цены нейросетей": "AI prices",
-    ("По этим ценам программа считает расходы в статистике и советует, нужен ли кэш. Цены в "
-     "долларах за миллион токенов; если Anthropic их поменяет, исправьте здесь."):
-        ("The program uses these prices to count spending in the statistics and to advise "
-         "on the cache. Prices are in US dollars per million tokens; if Anthropic changes "
-         "them, correct them here."),
     "Чёрный список": "Blacklist",
     ("Сообщения этих людей не получает ни одна схема. Сюда попадают те, у кого нажали "
      "«Реклама» под карточкой любой схемы."):
@@ -452,11 +423,9 @@ TEXTS = {
         "Works in the installed program on Windows.",
     " Общие настройки": " General settings",
     "Не подключён": "Not connected",
-    "Сохранён": "Saved",
     "Нет ключа": "No key",
     "Пусто": "Empty",
     "Войти заново": "Sign in again",
-    "Заменить ключ": "Replace the key",
     "Пока никого.": "Nobody yet.",
     "человек|человека|человек": "person|people",
     # --- app/pages/stats.py ---
@@ -528,10 +497,6 @@ TEXTS = {
      "скопируйте сюда токен, который он пришлёт."):
         ("A Telegram bot sends the leads. Create one in @BotFather with the /newbot command "
          "and paste here the token it sends you."),
-    ("По нему программа читает смысл сообщений и отличает заказы от болтовни. Ключ "
-     "создаётся на сайте Anthropic, там же пополняется счёт."):
-        ("With it the program understands messages and tells leads from small talk. You "
-         "create the key on the Anthropic website, where you also top up the balance."),
     "1. Откройте Telegram на телефоне": "1. Open Telegram on your phone",
     "2. Настройки → Устройства → Подключить устройство":
         "2. Settings → Devices → Link Desktop Device",
@@ -562,7 +527,6 @@ TEXTS = {
         "Someone wrote to the bot from {}. Send leads here?",
     "Открыть my.telegram.org": "Open my.telegram.org",
     "Открыть BotFather": "Open BotFather",
-    "Открыть сайт Anthropic": "Open the Anthropic website",
     "Пароль не подошёл, попробуйте ещё раз.": "Wrong password, please try again.",
     # --- app/widgets.py ---
     "только что": "just now",
@@ -695,9 +659,6 @@ TEXTS = {
          "itself says\n"
          "that it is no longer needed or that someone has been found, it is not a "
          "lead.\n\nOur earlier marks (examples):\n{{marked examples}}\n\nMessage:\n{{text}}"),
-    "Haiku (быстрая и дешёвая)": "Haiku (fast and cheap)",
-    "Sonnet (умнее, дороже)": "Sonnet (smarter, costs more)",
-    "Opus (самая умная, дорогая)": "Opus (the smartest, expensive)",
     "да / нет": "yes / no",
     "один из вариантов": "one of the options",
     "другое": "other",
@@ -768,10 +729,6 @@ TEXTS = {
      "программа на связи с Telegram."):
         ("Checking again works when the flow is on, a bot is connected to it, chats are "
          "selected and the program is connected to Telegram."),
-    "Anthropic не принимает запросы. Заказы подождут, программа повторит сама.":
-        "Anthropic is not accepting requests. Leads will wait, the program will retry by itself.",
-    "Ключ Anthropic не подходит. Проверьте его в общих настройках.":
-        "The Anthropic key does not work. Check it in the general settings.",
     "бот Telegram": "Telegram bot",
     ", чат «{}»": ", chat “{}”",
     ", тема «{}»": ", topic “{}”",
@@ -878,11 +835,6 @@ TEXTS = {
          "but there are more than 2-3 calls an hour, a 1-hour cache pays off. If calls are "
          "rare, you do not need a cache: writing to it costs more than a normal request and "
          "pays back only when it is read later."),
-    "Haiku отсеяла, спросили заново с Haiku": "Haiku dropped it, asked Haiku again",
-    "Haiku пропустила, Sonnet отсеяла, спросили заново только Sonnet":
-        "Haiku passed it, Sonnet dropped it, asked only Sonnet again",
-    "Был заказ, Sonnet спросили заново, чтобы обновить карточку":
-        "It was a lead, asked Sonnet again to update the card",
     "Отсеяли бесплатные фильтры, проверили всё заново":
         "The free filters dropped it, checked everything again",
     "меньше 5 минут": "under 5 minutes",
@@ -900,4 +852,143 @@ TEXTS = {
      "${:.2f} в месяц."):
         ("With it, this part of the requests would have cost ${:.4f} instead of ${:.4f}: a "
          "saving of ${:.4f}, about ${:.2f} a month."),
+    # models of different companies
+    "На счёте {} закончились деньги. Заказы подождут пополнения.":
+        "Your {} balance has run out. Leads will wait until you top it up.",
+    "Реновация квартиры под ключ": "Turnkey apartment renovation",
+    "85 кв.м: перегородки, электрика, санузел, полы. Старт в феврале":
+        "85 m²: partitions, wiring, bathroom, floors. Starting in February",
+    "реновация": "renovation",
+    "Реставрация": "Restoration",
+    "Купили старый дом, ищем бригаду на реновацию под ключ. Проект готов, начать хотим весной":
+        ("We bought an old house and need a crew for a turnkey renovation. The design is "
+         "ready, we want to start in spring"),
+    "Реновация дома под ключ": "Turnkey house renovation",
+    "Строим коттедж 180 кв.м, нужен подрядчик: фундамент, коробка, кровля":
+        "Building a 180 m² house, need a contractor: foundation, shell, roof",
+    "Построить коттедж 180 м²": "Build a 180 m² house",
+    "Посоветуйте, кто возьмётся за реставрацию фасада: дом 1930-х, лепнина и окна":
+        "Can you recommend someone to restore a facade: a 1930s house, mouldings and windows",
+    "Реставрация фасада старого дома": "Restore the facade of an old house",
+    "Нужна реновация под ключ": "A turnkey renovation is needed",
+    ("Берём объекты под ключ: реновация, реставрация, строительство домов, отделка "
+     "квартир и офисов.\nНе берём: мелкий ремонт на час, уборку и перевозки."):
+        ("We take turnkey projects: renovation, restoration, building houses, finishing "
+         "apartments and offices.\nWe do not take: small one-hour repairs, cleaning and "
+         "moving."),
+    "{:.1f} с": "{:.1f} s",
+    "Проверить модель": "Try the model",
+    "Настоящий вопрос модели на этом примере.": "A real question to the model with this example.",
+    "Спрашиваю…": "Asking…",
+    "Модель отказалась отвечать, такое сообщение пройдёт дальше.":
+        "The model declined to answer, such a message goes on.",
+    "Модель ответила, сообщение прошло бы дальше.": "The model answered, the message would go on.",
+    "Модель ответила, блок остановил бы сообщение. {}.":
+        "The model answered, the block would stop the message. {}.",
+    "Стоит около {}.": "Costs about {}.",
+    "Он платный.": "It is paid.",
+    "≈ {} за 1000 сообщений": "≈ {} per 1000 messages",
+    "вход {}, ответ {} за миллион токенов": "input {}, answer {} per million tokens",
+    "цена неизвестна, её можно вписать в общих настройках":
+        "the price is unknown, you can enter it in the general settings",
+    ("Цена примерная: для задания этого блока и коротких сообщений. Первому блоку обычно "
+     "хватает самой дешёвой модели."):
+        ("The price is approximate: for this block’s task and short messages. The cheapest "
+         "model is usually enough for the first block."),
+    "цена неизвестна": "price unknown",
+    "Выбор нейросети": "Choose an AI model",
+    "Найти модель": "Find a model",
+    " К блоку": " To the block",
+    "Такой модели нет.": "There is no such model.",
+    "Добавить ключ {}": "Add a {} key",
+    "Выбрана": "Chosen",
+    "Не ответили: {}. Их список остался прежним.":
+        "No answer from: {}. Their list stays as it was.",
+    "Список моделей и цены обновлены.": "The list of models and the prices are up to date.",
+    "Все модели {}: {}": "All {} models: {}",
+    "Нужен ключ": "Needs a key",
+    "Показаны {} из {}. Напишите название в поиске, чтобы найти остальные.":
+        "Showing {} of {}. Type a name in the search to find the others.",
+    "Компьютер не принял эту просьбу и может уснуть. Выключите сон в его настройках питания.":
+        ("The computer did not accept this request and may fall asleep. Turn sleep off in its "
+         "power settings."),
+    "Ключи нейросетей": "AI keys",
+    ("По ключу программа обращается к моделям компании, деньги списываются с вашего счёта "
+     "у неё. Добавьте одну компанию или несколько: у каждого блока схемы может быть своя "
+     "модель. Ключи лежат в хранилище паролей этого компьютера."):
+        ("With a key the program talks to a company’s models, and the money is taken from "
+         "your account there. Add one company or several: every block of a scheme can have "
+         "its own model. The keys are kept in this computer’s password storage."),
+    "Ключ {} сохранён. Его модели можно выбрать в блоках схем.":
+        "The {} key is saved. Its models can be chosen in the blocks of your schemes.",
+    ("По этим ценам программа считает расходы в статистике и советует, нужен ли кэш. Они "
+     "в долларах за миллион токенов. Здесь модели, которые работают в схемах; если "
+     "компания поменяет цену, её можно исправить."):
+        ("The program uses these prices to count the spending in the statistics and to advise "
+         "on the cache. They are in US dollars per million tokens. Here are the models at "
+         "work in your schemes; if a company changes a price, you can correct it."),
+    "Ключ сохранён": "Key saved",
+    "Ключа нет": "No key",
+    "Ключ {} убран.": "The {} key is removed.",
+    "нужен схемам: {}": "needed by: {}",
+    "Заменить": "Replace",
+    "Ключ нейросети": "AI key",
+    ("Нейросеть читает смысл сообщений и отличает заказы от болтовни. Выберите компанию: "
+     "ключ создаётся на её сайте, там же пополняется счёт. Ключи других компаний можно "
+     "добавить потом."):
+        ("The AI reads what messages mean and tells leads from chatter. Choose a company: you "
+         "create the key on its website, where you also top up the balance. Keys of other "
+         "companies can be added later."),
+    "Открыть сайт {}": "Open the {} website",
+    ("Добрый день! Купили квартиру 85 кв.м, ищем бригаду на реновацию под ключ: снести "
+     "две перегородки, новая электрика, санузел, полы. Проект есть, начать хотим в "
+     "феврале. Пишите в личку."):
+        ("Hello! We bought an 85 m² apartment and need a crew for a turnkey renovation: "
+         "remove two partitions, new wiring, bathroom, floors. The design is ready, we want "
+         "to start in February. Please message me."),
+    "Ответь только одним объектом JSON, без пояснений, строго по этой схеме: {}":
+        "Answer only with one JSON object, without explanations, strictly by this schema: {}",
+    "{} не принимает запросы. Заказы подождут, программа повторит сама.":
+        "{} is not accepting requests. Leads will wait, the program will retry by itself.",
+    "Ключ {} не подходит. Проверьте его в общих настройках.":
+        "The {} key does not work. Check it in the general settings.",
+    "{} не работает в вашей стране. Выберите в блоке модель другой компании.":
+        "{} does not work in your country. Choose another company’s model in the block.",
+    "Модель {} не принимает запросы. Выберите в блоке другую.":
+        "The model {} is not accepting requests. Choose another one in the block.",
+    "Этот ключ нужен схемам: {}. Сначала выберите в их блоках модели другой компании.":
+        "This key is needed by: {}. First choose another company’s models in their blocks.",
+    "Чтобы выбрать {}, сначала добавьте ключ {} в общих настройках.":
+        "To choose {}, first add a {} key in the general settings.",
+    "Модель ответила не по форме. Возьмите другую или сделайте задание проще.":
+        "The model did not follow the answer form. Take another one or make the task simpler.",
+    "Модель сейчас не отвечает. Попробуйте чуть позже.":
+        "The model is not answering now. Try a little later.",
+    "Нет ключа {}": "No {} key",
+    "{} не работает в вашей стране.": "{} does not work in your country.",
+    "Модель {} отвечает не по форме, сообщения ждут. Выберите в блоке другую.":
+        ("The model {} does not follow the answer form, messages are waiting. Choose another "
+         "one in the block."),
+    "Модели Haiku, Sonnet и Opus компании Anthropic.":
+        "The Haiku, Sonnet and Opus models by Anthropic.",
+    "Модели GPT. Подписка ChatGPT сюда не подходит: ключ оплачивается отдельно.":
+        "GPT models. A ChatGPT subscription does not work here: the key is paid separately.",
+    ("Модели Google. На бесплатном тарифе Google может использовать тексты сообщений, "
+     "чтобы улучшать свои продукты, и их могут читать люди. На платном такого нет."):
+        ("Google’s models. On the free plan Google may use the messages to improve its "
+         "products, and people may read them. On the paid plan this does not happen."),
+    "Недорогие модели из Китая. По будням в часы пик цена вдвое выше.":
+        "Inexpensive models from China. On weekdays the price doubles at peak hours.",
+    "Модели компании xAI.": "Models by xAI.",
+    "Один ключ и один счёт на сотни моделей разных компаний: Mistral, Qwen, Llama и других.":
+        ("One key and one balance for hundreds of models by different companies: Mistral, "
+         "Qwen, Llama and others."),
+    "Отсеял первый блок, спросили заново с него":
+        "The first block had dropped it, asked again from there",
+    "Отсеял один из следующих блоков, спросили заново с него":
+        "A later block had dropped it, asked again from there",
+    "Был заказ, последний блок спросили заново, чтобы обновить карточку":
+        "It was a lead, asked the last block again to update the card",
+    "Сколько это будет стоить, неизвестно: у модели не указана цена.":
+        "The cost is unknown: the model has no price.",
 }

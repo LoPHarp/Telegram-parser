@@ -1,5 +1,4 @@
 """A scheme's AI chain: the list of blocks and the editor of one block with a preview."""
-import time
 from copy import deepcopy
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -14,22 +13,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parser_core.ai import CACHE_MODES
+from parser_core.ai import CACHE_MODES, is_claude
 from parser_core.blocks import (
     KINDS,
-    MODELS,
     OPERATORS,
-    Answer,
     Block,
-    answer_values,
     describe,
     marks_before,
-    message_values,
     render,
+    sample_values,
 )
 from parser_core.i18n import N_, tr
 from parser_core.marks import ANSWER, shown, translated
-from parser_core.models import Group, Message
+from parser_core.providers import with_company
 
 from ..widgets import (
     Clickable,
@@ -45,10 +41,8 @@ from ..widgets import (
     row,
     scrolled,
 )
+from .models import ModelField, ModelPicker, cost_of, dollars
 
-SAMPLE_TEXT = N_("Добрый день! Нужно положить плитку в ванной, примерно 6 кв.м. Материал уже есть. "
-                 "Бюджет около 600. Пишите в личку.")
-SAMPLE_VALUES = {"bool": N_("да"), "number": "0.8", "text": "…", "other": "…"}
 NO_FILTER = N_("Этот блок ничего не отсеивает: все сообщения пойдут дальше, к следующей нейросети. "
                "Чтобы отсеивать, включите «Ответ по полям» и добавьте условие.")
 
@@ -60,30 +54,6 @@ def combo(width: int = 6) -> QComboBox:
     result.setMinimumContentsLength(width)
     result.setCursor(Qt.PointingHandCursor)
     return result
-
-
-def short_model(model: str) -> str:
-    return tr(MODELS.get(model, model)).split(" (")[0]
-
-
-def sample_values(blocks: list[Block], index: int) -> dict[str, str]:
-    """Made-up values for the preview: a message and the answers of the earlier blocks."""
-    message = Message(chat_id=123, chat_title=tr("Ремонт и стройка"), msg_id=456,
-                      date=int(time.time()) - 300, author_id="1", author_name=tr("Анна"),
-                      text=tr(SAMPLE_TEXT), has_media=True, chat_type="private_supergroup",
-                      author_username="anna_k")
-    values = message_values(Group([message]), [(tr("Продаю окна недорого"), tr("реклама")),
-                                               (tr("Кто знает хорошего юриста?"), tr("не заказ"))])
-    for number, block in enumerate(blocks[:index], 1):
-        if block.use_fields and block.fields:
-            data = {f.name: (f.options[0] if f.kind == "choice" and f.options else
-                             tr(SAMPLE_VALUES.get(f.kind, "…"))) for f in block.fields}
-            text = "\n".join(f"{name}: {value}" for name, value in data.items())
-            answer = Answer(text=text, data=data)
-        else:
-            answer = Answer(text=tr("(ответ блока {} обычным текстом)", number))
-        values |= answer_values(number, block, answer)
-    return values
 
 
 class FieldRow(QFrame):
@@ -200,6 +170,7 @@ class BlockEditor(QWidget):
 
     saved = Signal(list)  # the whole chain
     back = Signal()
+    pick_model = Signal()
 
     def __init__(self, core):
         super().__init__()
@@ -207,6 +178,7 @@ class BlockEditor(QWidget):
         self.bot_id = ""
         self.blocks: list[dict] = []
         self.index = 0
+        self.prices: dict[str, dict | None] = {}  # by model
         self.fields: list[FieldRow] = []
         self.conditions: list[ConditionRow] = []
         self._preview_timer = QTimer(self, singleShot=True, interval=150)
@@ -226,9 +198,8 @@ class BlockEditor(QWidget):
         box.addWidget(self.warning)
         self.name = QLineEdit(placeholderText=tr("Название блока"))
         self.name.setMaxLength(60)
-        self.model = combo(18)
-        for key, text in MODELS.items():
-            self.model.addItem(tr(text), key)
+        self.model = ModelField()
+        self.model.clicked.connect(self.pick_model.emit)
         box.addWidget(label(tr("Название"), "strong"))
         box.addWidget(self.name)
         box.addWidget(label(tr("Нейросеть"), "strong"))
@@ -236,11 +207,16 @@ class BlockEditor(QWidget):
         self.cache = combo(18)
         for key, text in CACHE_MODES.items():
             self.cache.addItem(tr(text), key)
-        box.addWidget(label(tr("Кэш"), "strong"))
-        box.addWidget(self.cache)
-        box.addWidget(label(tr("Нужен ли он, подскажет страница «Нужен ли кэш» в "
-                               "статистике: она считает по настоящим паузам между вызовами."),
-                            "faint", wrap=True))
+        self.cache_box = QWidget()  # the other companies keep the cache by themselves
+        inside = QVBoxLayout(self.cache_box)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.setSpacing(12)
+        inside.addWidget(label(tr("Кэш"), "strong"))
+        inside.addWidget(self.cache)
+        inside.addWidget(label(tr("Нужен ли он, подскажет страница «Нужен ли кэш» в "
+                                  "статистике: она считает по настоящим паузам между вызовами."),
+                               "faint", wrap=True))
+        box.addWidget(self.cache_box)
         box.addWidget(label(tr("Задание для нейросети"), "strong"))
         self.prompt = QPlainTextEdit()
         self.prompt.setMinimumHeight(220)
@@ -303,12 +279,16 @@ class BlockEditor(QWidget):
         self.answer = QPlainTextEdit(readOnly=True)
         self.answer.setProperty("kind", "preview")
         column.addWidget(self.answer, 1)
+        self.try_button = button(tr("Проверить модель"), "small", self.try_model)
+        self.try_note = label("", "faint", wrap=True)
+        column.addLayout(row(self.try_button, None))
+        column.addWidget(self.try_note)
         outer.addWidget(SideBySide(form, side, below=32))
 
         for widget in (self.name, ):
             widget.textChanged.connect(lambda _: self._changed())
         self.prompt.textChanged.connect(self._changed)
-        self.model.currentIndexChanged.connect(lambda _: self._changed())
+        self.model.changed.connect(self._model_changed)
         self.use_fields.changed.connect(self._fields_switched)
 
     # --- opening and saving ---
@@ -318,7 +298,7 @@ class BlockEditor(QWidget):
         block = self.blocks[index]
         self.step.setText(tr("БЛОК {} ИЗ {}", index + 1, len(self.blocks)))
         self.name.setText(block["name"])
-        self.model.setCurrentIndex(max(0, self.model.findData(block["model"])))
+        self.model.set_model(block["model"])
         self.cache.setCurrentIndex(max(0, self.cache.findData(block.get("cache", "auto"))))
         self.prompt.setPlainText(block["prompt"])
         self.use_fields.toggle.set_quietly(block["use_fields"])
@@ -332,11 +312,27 @@ class BlockEditor(QWidget):
             self._add_condition(data)
         self._draw_marks()
         self.note.clear()
+        self.try_button.setEnabled(True)
         self._fields_switched(block["use_fields"], quiet=True)
         self._update_preview()
+        self.core.ask(self, "models", done=self._show_prices)
+
+    def _show_prices(self, models: list[dict]) -> None:
+        self.prices = {m["id"]: m["prices"] for m in models}
+        self._show_cost()
+        self._tell_price()
+
+    def _show_cost(self) -> None:
+        if self.blocks and self.prices:
+            model = self.model.model
+            self.model.show_cost(cost_of(self.current(), model, self.prices.get(model)))
+
+    def _model_changed(self) -> None:
+        self.cache_box.setVisible(is_claude(self.model.model))
+        self._changed()
 
     def current(self) -> dict:
-        return {"name": " ".join(self.name.text().split()), "model": self.model.currentData(),
+        return {"name": " ".join(self.name.text().split()), "model": self.model.model,
                 "cache": self.cache.currentData(),
                 "prompt": self.prompt.toPlainText(),
                 "use_fields": self.use_fields.toggle.isChecked(),
@@ -454,7 +450,9 @@ class BlockEditor(QWidget):
             blocks = [Block.load(b) for b in self.chain()]
         except TypeError:
             return
+        self._show_cost()
         block = blocks[self.index]
+        self._tell_price()
         values = sample_values(blocks, self.index)
         self.preview.setPlainText(render(block.prompt, values) or tr("Задание пока пустое."))
         if block.use_fields and block.fields:
@@ -468,13 +466,57 @@ class BlockEditor(QWidget):
                                         "{{{{{}}}}}.", shown(ANSWER.format(self.index + 1))))
 
 
+    # --- one real question ---
+
+    def _tell_price(self) -> None:
+        """Before the button is pressed: it is the only thing here that costs money."""
+        restyle(self.try_note, "faint")
+        cost = cost_of(self.current(), self.model.model, self.prices.get(self.model.model), 1)
+        words = tr("Настоящий вопрос модели на этом примере.") + " "
+        self.try_note.setText(words + (tr("Стоит около {}.", dollars(cost)) if cost is not None
+                                       else tr("Он платный.")))
+
+    def try_model(self) -> None:
+        self.try_button.setEnabled(False)
+        restyle(self.try_note, "faint")
+        self.try_note.setText(tr("Спрашиваю…"))
+        self.core.ask(self, "try_block", self.chain(), self.index, done=self._tried,
+                      failed=self._not_tried)
+
+    def _not_tried(self, text: str) -> None:
+        self.try_button.setEnabled(True)
+        restyle(self.try_note, "error")
+        self.try_note.setText(text)
+
+    def _tried(self, data: dict) -> None:
+        self.try_button.setEnabled(True)
+        spent = tr("{:.1f} с", data["seconds"])
+        if data["cost"] is not None:
+            spent += f", {dollars(data['cost'])}"
+        if data["error"]:
+            self._not_tried(f"{data['error']} ({spent})")
+            return
+        self.answer.setPlainText(data["text"])
+        restyle(self.try_note, "good")
+        if data["refused"]:
+            words = tr("Модель отказалась отвечать, такое сообщение пройдёт дальше.")
+        elif data["passed"]:
+            words = tr("Модель ответила, сообщение прошло бы дальше.")
+        else:
+            words = tr("Модель ответила, блок остановил бы сообщение. {}.", data["why"])
+        self.try_note.setText(f"{words} {spent}")
+
+
 class BlocksPage(Page):
     """The chain: blocks one under another, each may stop the message."""
+
+    open_keys = Signal(str)  # to the general settings, for this company's key
 
     def __init__(self, core):
         super().__init__(core, tr("Нейросети"), scroll=False)
         self.bot_id = ""
         self.blocks: list[dict] = []
+        self.new_model = Block().model
         self._deleted: tuple[int, dict] | None = None
         self.stack = QStackedWidget()
         overview = QWidget()
@@ -509,8 +551,14 @@ class BlocksPage(Page):
         self.editor = BlockEditor(core)
         self.editor.back.connect(self.show_list)
         self.editor.saved.connect(self._saved)
+        self.editor.pick_model.connect(self._pick_model)
+        self.picker = ModelPicker(core)
+        self.picker.back.connect(lambda: self.stack.setCurrentWidget(self.editor))
+        self.picker.chosen.connect(self._model_picked)
+        self.picker.open_keys.connect(self.open_keys.emit)
         self.stack.addWidget(overview)
         self.stack.addWidget(self.editor)
+        self.stack.addWidget(self.picker)
         self.box.addWidget(self.stack, 1)
 
     def on_show(self) -> None:
@@ -518,20 +566,32 @@ class BlocksPage(Page):
 
     def on_reselect(self) -> None:
         """«Нейросети» pressed again in the menu: back to the list, the block is saved."""
-        if self.stack.currentWidget() is self.editor:
+        if self.stack.currentWidget() is not self.stack.widget(0):
             self.editor._leave()
 
     def on_hide(self) -> None:
         """Leaving the scheme while a block is open: its changes are not lost."""
         editor = self.editor
-        if self.stack.currentWidget() is editor and editor.blocks and \
+        if self.stack.currentWidget() is not self.stack.widget(0) and editor.blocks and \
                 editor.chain() != editor.blocks:
             editor.save()
+
+    def _pick_model(self) -> None:
+        self.stack.setCurrentWidget(self.picker)
+        self.picker.open(self.editor.current())
+
+    def _model_picked(self, model: str) -> None:
+        self.editor.model.set_model(model)
+        self.stack.setCurrentWidget(self.editor)
 
     def show_list(self) -> None:
         self.stack.setCurrentIndex(0)
         self.box.itemAt(0).widget().show()
-        self.core.ask(self, "bot", self.bot_id, done=lambda data: self._draw(data["blocks"]))
+        self.core.ask(self, "bot", self.bot_id, done=self._show)
+
+    def _show(self, data: dict) -> None:
+        self.new_model = data["new_model"]
+        self._draw(data["blocks"])
 
     def _draw(self, blocks: list[dict]) -> None:
         self.blocks = blocks
@@ -559,7 +619,7 @@ class BlocksPage(Page):
         texts = QVBoxLayout()
         texts.setSpacing(4)
         texts.addWidget(label(f"{number + 1}. {block.name}", "strong"))
-        texts.addWidget(label(short_model(block.model), "step"))
+        texts.addWidget(label(with_company(block.model), "step"))
         kinds = {f.name: f.kind for f in block.fields}
         if block.use_fields and block.conditions:
             rule = tr("Дальше, если: ") + "; ".join(describe(c, kinds.get(c.field, "text"))
@@ -597,7 +657,8 @@ class BlocksPage(Page):
     def _add(self) -> None:
         number = len(self.blocks) + 1
         new = Block(
-            name=tr("Блок {}", number), prompt=translated(tr("Сообщение:\n{{текст}}"))
+            name=tr("Блок {}", number), model=self.new_model,
+            prompt=translated(tr("Сообщение:\n{{текст}}"))
         ).dump()
         blocks = self.blocks + [new]
         self._save(blocks, then=lambda: self.open_block(len(blocks) - 1))

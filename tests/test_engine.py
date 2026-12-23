@@ -7,10 +7,12 @@ import httpx2
 import pytest
 
 from parser_core import engine as engine_module
-from parser_core.ai import AIConfigError
+from parser_core.ai import AIBadAnswer, AIConfigError, AIUnavailable, Call
 from parser_core.bot import BotError
+from parser_core.clients import Found
 from parser_core.config import load_config, update_config
 from parser_core.engine import Engine, UserError, explain_ai
+from parser_core.i18n import tr
 from parser_core.paths import prepare
 from test_live import CHAT_ID, FakeAI, FakeSource, order
 
@@ -80,8 +82,12 @@ class World:
         self.engine = Engine(
             self.config_path, tmp_path / "state.db", lambda k, d=None: self.events.append((k, d)),
             secrets=self.secrets, client_factory=lambda config, session: Client(),
-            bot_factory=self.bot, ai_factory=lambda config, key: self.ai,
+            bot_factory=self.bot, ai_factory=self.make_ai,
             source_factory=lambda client: self.source)
+
+    def make_ai(self, keys):
+        self.keys = keys
+        return self.ai
 
     def bot(self, token):
         self.bots.append(FakeBot(token, bad=token == "bad"))
@@ -395,8 +401,15 @@ def test_recheck_settings_of_a_scheme_are_saved_and_apply_at_once(world):
 
 
 def test_ai_problems_in_plain_words():
-    assert "деньги" in explain_ai(AIConfigError("Your credit balance is too low", 400))
-    assert "Ключ" in explain_ai(AIConfigError("invalid x-api-key", 401))
+    def words(*error):
+        return tr(*explain_ai(AIConfigError(*error)))
+
+    assert words("Your credit balance is too low", 400).startswith("На счёте Claude")
+    assert words("invalid x-api-key", 401) == (
+        "Ключ Claude не подходит. Проверьте его в общих настройках.")
+    assert "На счёте OpenAI" in words("OpenAI: error 402", 402, "openai")
+    assert "Gemini не работает в вашей стране" in words("x", 451, "google")
+    assert "Модель GPT-6 Luna не принимает" in words("x", 404, "openai", "openai:gpt-6-luna")
 
 
 def test_terminal_settings_are_brought_along_once(tmp_path):
@@ -557,7 +570,6 @@ def test_own_cards_are_never_read_back(world):
 
 
 def test_prices_cache_and_statistics_are_kept_and_counted(world):
-    from parser_core.ai import Call
     import time as clock
 
     async def scenario(engine):
@@ -580,8 +592,9 @@ def test_prices_cache_and_statistics_are_kept_and_counted(world):
         prices = await engine.prices()
         assert prices["models"]["claude-sonnet-5-5"]["input"] == 3.5
         assert prices["models"]["claude-sonnet-5-5"]["output"] == 10
-        assert engine.live.bots[world.bot_id].pipeline.ai.prices["claude-sonnet-5-5"] == {
-            "input": 3.5}
+        assert engine.config.model_prices["claude-sonnet-5-5"] == {"input": 3.5}
+        assert engine.live.bots[world.bot_id].pipeline.ai.prices["claude-sonnet-5-5"][
+            "input"] == 3.5
         with pytest.raises(UserError):
             await engine.set_prices("claude-sonnet-5-5", {"input": "дорого"})
         view = {"kind": "minutes", "start": now - 3600}
@@ -589,5 +602,116 @@ def test_prices_cache_and_statistics_are_kept_and_counted(world):
                    for b in (await engine.timeline("today", view))["buckets"]]
         assert minutes[:30] == [1] * 30 and sum(minutes) == 30
         assert data["checked"] == 30 and data["recheck_on"] is False
+
+    world.run(scenario)
+
+
+class FakeCompany:
+    """Stands for a client of one company in the lists of models."""
+
+    def __init__(self, found=(), error=None):
+        self.found, self.error = list(found), error
+
+    async def models(self):
+        if self.error:
+            raise self.error
+        return self.found
+
+
+def test_keys_of_several_companies(world):
+    luna = Found("gpt-6-luna")
+
+    async def scenario(engine):
+        await world.status("working")
+        blocks = (await engine.bot(world.bot_id))["blocks"]
+        mixed = [blocks[0], blocks[1] | {"model": "openai:gpt-6-luna"}]
+        with pytest.raises(UserError, match="сначала добавьте ключ OpenAI"):
+            await engine.set_blocks(world.bot_id, mixed)
+        world.ai.others = {"openai": FakeCompany(error=AIConfigError("no", 401, "openai"))}
+        with pytest.raises(UserError, match="не подходит"):
+            await engine.set_key("bad", "openai")
+        assert "openai_api_key" not in world.secrets
+        world.ai.others["openai"] = FakeCompany([luna, Found("gpt-7-nova")])
+        await engine.set_key(" good ", "openai")
+        assert world.secrets["openai_api_key"] == "good"
+        await engine.set_blocks(world.bot_id, mixed)
+        await world.status("working")
+        await world.until(lambda: world.keys == {"anthropic": "k", "openai": "good"})
+        models = {m["id"]: m for m in await engine.models()}
+        assert models["openai:gpt-7-nova"]["prices"] is None  # nobody told the price yet
+        assert models["openai:gpt-6-luna"]["has_key"] and not models["xai:grok-4.7"]["has_key"]
+        assert "openai:gpt-6.1-terra" not in models  # the company's own list is the truth
+        with pytest.raises(UserError, match="нужен схемам: «Заказы»"):
+            await engine.delete_key("openai")
+        await engine.set_blocks(world.bot_id, blocks)
+        await engine.delete_key("openai")
+        assert "openai_api_key" not in world.secrets
+        saved = json.loads((world.config_path.parent / "models.json").read_text())
+        assert "good" not in json.dumps(saved)  # a key is never written beside the settings
+
+    world.run(scenario)
+
+
+def test_new_scheme_starts_with_the_company_that_has_a_key(world):
+    world.secrets.pop("anthropic_api_key")
+    world.secrets["google_api_key"] = "g"
+
+    async def scenario(engine):
+        new = await engine.add_bot("Реновация")
+        about = await engine.bot(new)
+        assert [b["model"] for b in about["blocks"]] == [
+            "google:gemini-3.5-flash-lite", "google:gemini-3.8-flash"]
+        assert about["new_model"] == "google:gemini-3.5-flash-lite"
+        problems = {b["name"]: b["problem"] for b in (await engine.home())["bots"]}
+        assert problems["Заказы"] == "Нет ключа Claude"  # its blocks still ask Claude
+
+    world.run(scenario)
+
+
+def test_lists_of_models_are_refreshed(world):
+    world.secrets["openai_api_key"] = "o"
+    router = [Found("openai/gpt-6-luna", {"input": 0.2, "output": 0.9, "cache_read": 0.02}),
+              Found("mistralai/mistral-5-flash", {"input": 0.1, "output": 0.3})]
+
+    async def scenario(engine):
+        world.ai.others = {"openai": FakeCompany(error=AIUnavailable("down")),
+                           "openrouter": FakeCompany(router)}
+        assert await engine.refresh_models() == "OpenAI"
+        models = {m["id"]: m for m in await engine.models()}
+        assert models["openrouter:mistralai/mistral-5-flash"]["name"] == (
+            "Mistral 5 Flash (OpenRouter)")
+        assert models["openai:gpt-6-luna"]["prices"]["output"] == 0.9  # the price of today
+        world.ai.others["openrouter"] = FakeCompany(error=AIUnavailable("must not be asked"))
+        world.ai.others["openai"] = FakeCompany([Found("gpt-6-luna")])
+        assert await engine.refresh_models() == ""  # OpenRouter's list is still fresh
+
+    world.run(scenario)
+
+
+def test_block_is_tried_on_the_sample(world):
+    async def scenario(engine):
+        await world.status("working")
+        blocks = (await engine.bot(world.bot_id))["blocks"]
+        result = await engine.try_block(blocks, 1)
+        assert "реновацию под ключ" in world.ai.texts[-1]
+        assert result["error"] == "" and result["passed"] and result["text"] == "ок"
+        world.ai.failures = [AIBadAnswer("no", "m", Call("claude-haiku-5-5", 1000, 100))]
+        result = await engine.try_block(blocks, 0)
+        assert "не по форме" in result["error"] and result["cost"] > 0
+        assert [c["rerun"] for c in engine.state.calls()][-1] == "bad"  # paid: it is counted
+        world.ai.failures = [AIConfigError("no money", 402)]
+        with pytest.raises(UserError, match="закончились деньги"):
+            await engine.try_block(blocks, 0)
+
+    world.run(scenario)
+
+
+def test_bad_model_is_told_about(world):
+    async def scenario(engine):
+        await world.status("working")
+        world.ai.failures = [AIBadAnswer("no", "claude-sonnet-5-5") for _ in range(2)]
+        world.source.push(now_order())
+        await world.until(lambda: "ai" in engine.problems)
+        assert (await engine.home())["problem"].startswith("Модель Sonnet 5.5 отвечает не по")
 
     world.run(scenario)

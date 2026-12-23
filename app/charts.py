@@ -9,14 +9,21 @@ from parser_core.i18n import tr
 
 from . import motion, theme
 
-# a model keeps its color everywhere; the three are told apart by color-blind people too
-MODEL_COLORS = {"claude-haiku-5-5": "#3987e5", "claude-sonnet-5-5": "#c98500",
-                "claude-opus-5-5": "#d55181"}
+# Told apart by color-blind people too. The three families of Claude have their own colors,
+# the other models take the free ones as they appear and keep them.
+MODEL_COLORS = {"haiku": "#3987e5", "sonnet": "#c98500", "opus": "#d55181"}
+MORE_COLORS = ("#199e70", "#9085e9", "#d95926", "#008300", "#e66767")
 NEUTRAL = "#8c8c92"
+_given: dict[str, str] = {}
 
 
 def model_color(model: str) -> str:
-    return MODEL_COLORS.get(model, NEUTRAL)
+    if model not in _given:
+        family = next((color for name, color in MODEL_COLORS.items()
+                       if model.startswith(f"claude-{name}")), None)
+        free = [c for c in (family, *MORE_COLORS) if c and c not in _given.values()]
+        _given[model] = free[0] if free else NEUTRAL
+    return _given[model]
 
 
 def nice_ticks(top: float, whole: bool) -> list[float]:

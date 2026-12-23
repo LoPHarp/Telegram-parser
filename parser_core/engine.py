@@ -16,14 +16,33 @@ from telethon.errors import AuthKeyError, UnauthorizedError
 
 from .account import check_api, qr_login
 from . import stats
-from .ai import AI, CACHE_MODES, DEFAULT_PRICES, PRICE_NAMES, AIConfigError
-from .blocks import KINDS, MODELS, OPERATORS, Block, estimate_cost
+from .ai import (
+    AI,
+    CACHE_MODES,
+    PRICE_NAMES,
+    AIBadAnswer,
+    AIConfigError,
+    AIUnavailable,
+    is_claude,
+    prices_for,
+)
+from .blocks import (
+    KINDS,
+    OPERATORS,
+    Block,
+    default_blocks,
+    estimate_cost,
+    passes,
+    render_prompt,
+    sample_values,
+)
 from .bot import Bot, BotError, BotUnavailable
 from .bot_setup import bot_username, greet, writers
 from .buttons import Buttons
 from .cards import RECHECK_NOTE, CardSettings
+from .catalog import Catalog
+from .clients import NO_COUNTRY, NO_KEY, NO_MONEY, Found, company_client
 from .config import (
-    KEYRING_API_KEY,
     KEYRING_BOT_TOKEN,
     KEYRING_SESSION,
     BotConfig,
@@ -40,6 +59,7 @@ from .i18n import LANGUAGES, N_, language, set_language, tr
 from .live import BotRun, Live, LoginLost, NoChats, _bare, _pack
 from .models import Group
 from .pipeline import REASONS, Pipeline
+from .providers import COMPANIES, company_of, known, model_name, suits
 from .splicer import Splicer
 from .state import State
 from .telegram import TelegramSource, make_client
@@ -64,18 +84,27 @@ class UserError(Exception):
     """The text is shown to the user as is."""
 
 
-def make_ai(config, key: str) -> AI:
-    """config: the scheme (all schemes share the same kind of client)."""
-    return AI(anthropic.AsyncAnthropic(api_key=key))
+def make_ai(keys: dict[str, str]) -> AI:
+    """keys: by the company's id, only those that the user has given."""
+    claude = anthropic.AsyncAnthropic(api_key=keys["anthropic"]) if "anthropic" in keys else None
+    return AI(claude, others={name: company_client(COMPANIES[name], key)
+                              for name, key in keys.items() if name != "anthropic"})
 
 
-def explain_ai(error: AIConfigError) -> str:
-    text = str(error).lower()
-    if "credit" in text or "billing" in text or error.code == 402:
-        return N_("На счёте Anthropic закончились деньги. Заказы подождут пополнения.")
-    if error.code in (401, 403):
-        return N_("Ключ Anthropic не подходит. Проверьте его в общих настройках.")
-    return N_("Anthropic не принимает запросы. Заказы подождут, программа повторит сама.")
+def explain_ai(error: AIConfigError) -> tuple:
+    """A text for tr() and its values."""
+    text, company = str(error).lower(), COMPANIES[error.company].name
+    if "credit" in text or "billing" in text or error.code == NO_MONEY:
+        return (N_("На счёте {} закончились деньги. Заказы подождут пополнения."), company)
+    if error.code in (NO_KEY, 403):
+        return (N_("Ключ {} не подходит. Проверьте его в общих настройках."), company)
+    if error.code == NO_COUNTRY:
+        return (N_("{} не работает в вашей стране. Выберите в блоке модель другой компании."),
+                company)
+    if error.model and error.code in (400, 404, 422):
+        return (N_("Модель {} не принимает запросы. Выберите в блоке другую."),
+                model_name(error.model))
+    return (N_("{} не принимает запросы. Заказы подождут, программа повторит сама."), company)
 
 
 class Engine:
@@ -90,9 +119,10 @@ class Engine:
         self.client_factory = client_factory
         self.bot_factory = bot_factory
         self.ai_factory = ai_factory
+        self.catalog = Catalog(config_path.parent / "models.json")
         self.source_factory = source_factory
         self.status = "connecting"  # connecting, working, idle, offline, login_lost, setup
-        self.problems: dict[str, str] = {}  # "ai", "chats", "bot:<id>"
+        self.problems: dict[str, tuple] = {}  # "ai", "chats", "bot:<id>" -> a text and its values
         self.last_message: int | None = None
         self.live: Live | None = None
         self.outboxes: dict[str, Outbox] = {}  # by bot id, for the whole life of the engine
@@ -157,12 +187,13 @@ class Engine:
             self.status = status
             self.emit("status")
 
-    def _set_problem(self, name: str, text: str | None) -> None:
-        if self.problems.get(name) == text:
+    def _set_problem(self, name: str, text: str | None, *values) -> None:
+        problem = (text, *values) if text else None
+        if self.problems.get(name) == problem:
             return
         self.problems.pop(name, None)
-        if text:
-            self.problems[name] = text
+        if problem:
+            self.problems[name] = problem
         self.emit("status")
 
     # --- bots ---
@@ -186,7 +217,8 @@ class Engine:
         name = " ".join(name.split())
         if not name:
             raise UserError(tr("Напишите название схемы."))
-        bot = BotConfig(name=name[:60])
+        first = self._first_company()
+        bot = BotConfig(name=name[:60], blocks=default_blocks("", first.cheap, first.smart))
         self.config.bots.append(bot)
         self._save_bots()
         self._connect_outbox(bot)
@@ -223,6 +255,7 @@ class Engine:
             "splice_max_messages": b.splice_max_messages,
             "has_bot": self._has_destination(b), "destination": self._describe(b),
             "sent": self.state.counts(bot_id=b.id)["sent"],
+            "new_model": self._first_company().cheap,  # for a block that is just added
         }
 
     def _describe(self, bot: BotConfig) -> str:
@@ -280,6 +313,12 @@ class Engine:
         bot = self._bot(bot_id)
         loaded = [_valid_block(Block.load(raw), number)
                   for number, raw in enumerate(blocks, 1)]
+        before = {b.model for b in bot.blocks}
+        for block in loaded:
+            company = company_of(block.model)
+            if block.model not in before and not self.secrets.get(company.secret):
+                raise UserError(tr("Чтобы выбрать {}, сначала добавьте ключ {} в общих настройках.",
+                                   model_name(block.model), company.name))
         bot.blocks[:] = loaded  # the running funnel holds this very list
         self._save_bots()
         self.emit("bots")
@@ -324,7 +363,38 @@ class Engine:
 
     def _basics_ready(self) -> bool:
         return bool(self.config.api_id and self.config.api_hash
-                    and self.secrets.get(KEYRING_SESSION) and self.secrets.get(KEYRING_API_KEY))
+                    and self.secrets.get(KEYRING_SESSION) and self._keys())
+
+    def _keys(self) -> dict[str, str]:
+        """The saved keys by company."""
+        found = {name: self.secrets.get(c.secret) for name, c in COMPANIES.items()}
+        return {name: key for name, key in found.items() if key}
+
+    def _first_company(self):
+        """Whose models a new scheme starts with: Claude, or the one the user has a key for."""
+        keys = self._keys()
+        return COMPANIES[next(iter(keys), "anthropic")]
+
+    def _no_key(self, bot: BotConfig) -> str:
+        """The company that a scheme's chain needs and the user has not given a key for."""
+        for block in bot.blocks:
+            if not self.secrets.get(company_of(block.model).secret):
+                return company_of(block.model).name
+        return ""
+
+    def _prices(self) -> dict[str, dict]:
+        """What is known from the lists, corrected by the user."""
+        table = self.catalog.prices()
+        for model, own in self.config.model_prices.items():
+            table[model] = table.get(model, {}) | own
+        return table
+
+    def _hand_out_prices(self) -> None:
+        """The schemes at work count by the new prices from the next message on."""
+        prices = self._prices()
+        for run in self.live.bots.values() if self.live else ():
+            if run.pipeline.ai is not None:
+                run.pipeline.ai.prices = prices
 
     async def _read_forever(self) -> None:
         while not self._quitting:
@@ -361,14 +431,13 @@ class Engine:
     async def _read_once(self) -> None:
         self._set_status("connecting")
         client = self.client_factory(self.config, self.secrets.get(KEYRING_SESSION))
-        key = self.secrets.get(KEYRING_API_KEY)
-        runs = [BotRun(b, Pipeline(b, self.state, self.ai_factory(b, key)), self.outboxes[b.id])
+        ai = self.ai_factory(self._keys())
+        ai.prices = self._prices()
+        runs = [BotRun(b, Pipeline(b, self.state, ai), self.outboxes[b.id])
                 for b in self.config.bots if self._runnable(b)]
         own = self._own_bots()
         for run in runs:
             run.pipeline.filters.own_authors = own
-            if run.pipeline.ai is not None:
-                run.pipeline.ai.prices = self.config.model_prices or None
         try:
             await self._connect(client)
             source = self.source_factory(client)
@@ -385,6 +454,7 @@ class Engine:
         finally:
             self.live = None
             await client.disconnect()
+            await ai.close()
 
     async def _connect(self, client) -> None:
         task = asyncio.ensure_future(client.connect())
@@ -416,7 +486,10 @@ class Engine:
         elif kind == "problem":
             name, error = data
             if name == "ai":
-                self._set_problem("ai", explain_ai(error))
+                self._set_problem("ai", *explain_ai(error))
+            elif name == "form":
+                self._set_problem("ai", N_("Модель {} отвечает не по форме, сообщения ждут. "
+                                           "Выберите в блоке другую."), model_name(error))
             else:
                 bot_id, _ = error
                 self._set_problem(f"bot:{bot_id}", N_("Бот не смог прислать заказ. "
@@ -506,14 +579,17 @@ class Engine:
                 problem = tr("Бот не подключён")
             elif not b.chats:
                 problem = tr("Не выбраны чаты")
+            elif company := self._no_key(b):
+                problem = tr("Нет ключа {}", company)
             else:
-                problem = tr(self.problems.get(f"bot:{b.id}", ""))
+                problem = tr(*self.problems.get(f"bot:{b.id}", ("",)))
             counts = self.state.counts(bot_id=b.id)
             bots.append({"id": b.id, "name": b.name, "active": b.active, "chats": len(b.chats),
                          "sent": counts["sent"], "read": counts["read"], "problem": problem,
                          "working": self._runnable(b) and self.status == "working"
                          and not problem})
-        general = [tr(text) for name, text in self.problems.items() if not name.startswith("bot:")]
+        general = [tr(*problem) for name, problem in self.problems.items()
+                   if not name.startswith("bot:")]
         return {"status": self.status, "account": self.config.account_name,
                 "problem": general[0] if general else "", "last_message": self.last_message,
                 "bots": bots}
@@ -592,7 +668,8 @@ class Engine:
         self._found = (bot_id, groups)
         return {"messages": len(messages), "chats": len(chats), "groups": len(groups),
                 "to_ai": len(passing), "days": days,
-                "cost": estimate_cost(run.config.blocks, len(passing), average)}
+                "cost": estimate_cost(run.config.blocks, len(passing), average,
+                                      self._prices())}
 
     async def recheck_start(self, bot_id: str) -> None:
         """Runs the found messages through the scheme. Emits "recheck" with the progress."""
@@ -633,7 +710,7 @@ class Engine:
                 self._journal_changed()
                 self.emit("recheck", progress | {"done": done, "sent": sent})
         except AIConfigError as e:
-            progress["error"] = explain_ai(e)
+            progress["error"] = tr(*explain_ai(e))
         except BotError:
             progress["error"] = tr(
                 "Бот не смог прислать карточку. Проверьте его в настройках схемы."
@@ -687,7 +764,7 @@ class Engine:
         return {
             "api": bool(self.config.api_id and self.config.api_hash),
             "login": bool(self.secrets.get(KEYRING_SESSION)),
-            "key": bool(self.secrets.get(KEYRING_API_KEY)),
+            "key": bool(self._keys()),
             "bot": bool(self.config.bots),
         }
 
@@ -698,7 +775,7 @@ class Engine:
             "account": self.config.account_name,
             "blacklist": [(r["author_id"], r["author_name"] or tr("Без имени"))
                           for r in self.state.blocked()],
-            "has_key": bool(self.secrets.get(KEYRING_API_KEY)),
+            "keys": [COMPANIES[name].name for name in self._keys()],
         }
 
     async def update(self, values: dict) -> None:
@@ -755,26 +832,34 @@ class Engine:
         now = time.time()
         rows = self.state.calls(int(now) - 7 * 86400)
         result = []
-        for model in sorted({r["model"] for r in rows}, key=stats._order):
+        prices = self._prices()
+        for model in sorted({r["model"] for r in rows}, key=stats.order):
+            if not is_claude(model) or prices_for(model, prices) is None:
+                continue  # the other companies keep their cache by themselves
             mine = [r for r in rows if r["model"] == model]
-            result.append(stats.cache_advice(mine, now, self.config.model_prices or None)
-                          | {"name": stats.model_name(model)})
+            result.append(stats.cache_advice(mine, now, prices)
+                          | {"name": model_name(model)})
         return result
 
     async def prices(self) -> dict:
-        """USD per million tokens by model, as they are counted now."""
+        """USD per million tokens of the models at work, as they are counted now."""
+        table = self._prices()
+        used = {b.model for bot in self.config.bots for b in bot.blocks}
+        used |= {r["model"] for r in self.state.calls(int(time.time()) - 30 * 86400)}
         return {"names": {key: tr(name) for key, name in PRICE_NAMES.items()}, "models": {
-            model: {"name": stats.model_name(model),
-                    **(DEFAULT_PRICES[model] | self.config.model_prices.get(model, {}))}
-            for model in DEFAULT_PRICES}}
+            model: {"name": model_name(model), "claude": is_claude(model),
+                    **(prices_for(model, table) or {})}
+            for model in sorted(used, key=stats.order)}}
 
     async def set_prices(self, model: str, values: dict) -> None:
-        if model not in DEFAULT_PRICES:
+        if not known(model):
             raise ValueError(f"unknown model: {model}")
         clean = {}
         for name, value in values.items():
             if name not in PRICE_NAMES:
                 raise ValueError(f"unknown price: {name}")
+            if not str(value).strip():
+                continue  # not known, and the user does not know it either
             try:
                 number = float(str(value).replace(",", ".").replace("$", "").strip())
             except ValueError:
@@ -784,14 +869,14 @@ class Engine:
             if not 0 <= number < 10_000:
                 raise UserError(tr("«{}»: такой цены не бывает.", tr(PRICE_NAMES[name])))
             clean[name] = number
+        # only what differs is kept: the rest goes on following the lists
+        now = prices_for(model, self._prices()) or {}
+        clean = {name: value for name, value in clean.items() if now.get(name) != value}
         prices = dict(self.config.model_prices)
         prices[model] = prices.get(model, {}) | clean
         self.config.model_prices = prices
         update_config(self.config_path, model_prices=prices)
-        if self.live:
-            for run in self.live.bots.values():
-                if run.pipeline.ai is not None:
-                    run.pipeline.ai.prices = prices
+        self._hand_out_prices()
 
     async def set_cache(self, model: str, mode: str) -> int:
         """Sets the cache of every block with this model, in every scheme. How many changed."""
@@ -1008,19 +1093,123 @@ class Engine:
         if not any(not t.done() for t in self._buttons):
             self._restart_buttons()
 
-    async def set_key(self, key: str) -> None:
-        """Checks the key with a free request, then saves it."""
-        key = key.strip()
-        client = self.ai_factory(BotConfig(), key).client
+    # --- the companies, their keys and models ---
+
+    async def companies(self) -> list[dict]:
+        """All the companies, whether there is a key and which schemes need it."""
+        keys = self._keys()
+        return [{"id": c.id, "name": c.name, "note": tr(c.note), "site": c.site,
+                 "has_key": c.id in keys, "used": self._users_of(c.id)}
+                for c in COMPANIES.values()]
+
+    def _users_of(self, company: str) -> list[str]:
+        return [bot.name for bot in self.config.bots
+                if any(company_of(b.model).id == company for b in bot.blocks)]
+
+    async def set_key(self, key: str, company: str = "anthropic") -> None:
+        """Checks the key with a free request for the list of models, then saves it."""
+        key, about = key.strip(), COMPANIES[company]
         try:
-            await client.models.list(limit=1)
-        except anthropic.AuthenticationError as e:
-            raise UserError(tr("Этот ключ не подходит. Скопируйте его целиком.")) from e
-        except (anthropic.APIConnectionError, anthropic.APIStatusError, ValueError) as e:
-            raise UserError(tr("Не получилось проверить ключ. Проверьте интернет.")) from e
-        self.secrets.set(KEYRING_API_KEY, key)
+            found = await self._ask_models(company, key)
+        except AIConfigError as e:
+            if e.code == NO_COUNTRY:
+                raise UserError(tr("{} не работает в вашей стране.", about.name)) from None
+            if e.code != NO_MONEY:
+                raise UserError(tr("Этот ключ не подходит. Скопируйте его целиком.")) from None
+            found = []  # the key is right, only the account is empty
+        except (AIUnavailable, ValueError):
+            raise UserError(tr("Не получилось проверить ключ. Проверьте интернет.")) from None
+        self.catalog.put(company, found)
+        self.secrets.set(about.secret, key)
         self._set_problem("ai", None)
         await self._restart_reading()
+        self.emit("bots")
+
+    async def delete_key(self, company: str) -> None:
+        if users := self._users_of(company):
+            raise UserError(tr("Этот ключ нужен схемам: {}. Сначала выберите в их блоках модели "
+                               "другой компании.", ", ".join(f"«{name}»" for name in users)))
+        self._drop_secret(COMPANIES[company].secret)
+        await self._restart_reading()
+        self.emit("bots")
+
+    async def _ask_models(self, company: str, key: str) -> list[Found]:
+        """The company's own list of models. AIConfigError: the key is wrong."""
+        ai = self.ai_factory({company: key})
+        try:
+            if company != "anthropic":
+                return await ai.others[company].models()
+            page = await ai.client.models.list(limit=100)
+            return [Found(m.id) for m in getattr(page, "data", None) or ()
+                    if suits(company, m.id)]
+        except anthropic.AuthenticationError as e:
+            raise AIConfigError("wrong key", NO_KEY) from e
+        except (anthropic.APIConnectionError, anthropic.APIStatusError) as e:
+            raise AIUnavailable("no list of models") from e
+        finally:
+            await ai.close()
+
+    async def models(self) -> list[dict]:
+        """What a block may be given, company by company, the cheaper ones first."""
+        prices, keys, result = self._prices(), self._keys(), []
+        used = {b.model for bot in self.config.bots for b in bot.blocks}
+        for c in COMPANIES.values():
+            names = set(self.catalog.models(c.id)) | {m for m in used if company_of(m).id == c.id}
+            rows = [{"id": model, "name": model_name(model), "company": c.id,
+                     "company_name": c.name, "has_key": c.id in keys,
+                     "prices": prices_for(model, prices)} for model in names]
+            result += sorted(rows, key=lambda r: (
+                r["prices"] is None, (r["prices"] or {}).get("output", 0), r["name"]))
+        return result
+
+    async def refresh_models(self, force: bool = False) -> str:
+        """Asks the companies for their current lists. Returns whom it did not reach.
+
+        OpenRouter's list is open to everybody: the prices of the other companies come from it.
+        """
+        keys = self._keys()
+        wanted = [c for c in COMPANIES if (c in keys or c == "openrouter")
+                  and (force or self.catalog.stale(c))]
+        answers = await asyncio.gather(*(self._ask_models(c, keys.get(c, "")) for c in wanted),
+                                       return_exceptions=True)
+        failed = []
+        for company, found in zip(wanted, answers):
+            if isinstance(found, BaseException):
+                log.warning("the list of %s models: %s", company, type(found).__name__)
+                failed.append(COMPANIES[company].name)
+            else:
+                self.catalog.put(company, found)
+        self._hand_out_prices()
+        return ", ".join(failed)
+
+    async def try_block(self, blocks: list[dict], index: int) -> dict:
+        """One real, paid request: the block's model answers about the made-up message."""
+        loaded = [Block.load(raw) for raw in blocks]
+        block = _valid_block(loaded[index], index + 1)
+        values, started = sample_values(loaded, index), time.monotonic()
+        ai = self.ai_factory(self._keys())
+        prices = self._prices()
+        call, answer, error = None, None, ""
+        try:
+            answer = await ai.ask(block, render_prompt(block.prompt, values))
+            call = answer.call
+        except AIBadAnswer as e:
+            call, error = e.call, tr("Модель ответила не по форме. Возьмите другую или сделайте "
+                                     "задание проще.")
+        except AIConfigError as e:
+            raise UserError(tr(*explain_ai(e))) from None
+        except AIUnavailable:
+            raise UserError(tr("Модель сейчас не отвечает. Попробуйте чуть позже.")) from None
+        finally:
+            await ai.close()
+        cost = call.cost(prices) if call else None
+        if call:
+            self.state.add_call(int(time.time()), "", None, index + 1, call, cost, False, "bad")
+            self.state.commit()
+        ok, why = passes(block, answer) if answer else (False, "")
+        return {"text": answer.text if answer else "", "error": error, "cost": cost,
+                "refused": bool(answer and answer.refused), "passed": ok, "why": why,
+                "seconds": time.monotonic() - started}
 
     def _drop_secret(self, name: str) -> None:
         if hasattr(self.secrets, "delete"):
@@ -1054,7 +1243,7 @@ def _entry(row) -> dict:
 def _valid_block(block: Block, number: int) -> Block:
     """Refuses a chain that could not work, with the reason in plain words."""
     where = tr("Блок {}", number)
-    if block.model not in MODELS:
+    if not known(block.model):
         raise UserError(tr("{}: выберите модель.", where))
     if not block.prompt.strip():
         raise UserError(tr("{}: напишите задание для нейросети.", where))

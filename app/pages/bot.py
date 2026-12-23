@@ -256,8 +256,12 @@ class BotSettingsPage(Page):
                     plural(data['messages'], 'сообщение', 'сообщения', 'сообщений'),
                     data['chats'], plural(data['chats'], 'чате', 'чатах', 'чатах'),
                     spaced(data['to_ai'])))
-        words += (tr("Нейросети не понадобятся.") if not data["to_ai"] else
-                  tr("Это будет стоить не больше примерно {}.", money(data['cost'])))
+        if not data["to_ai"]:
+            words += tr("Нейросети не понадобятся.")
+        elif data["cost"] is None:
+            words += tr("Сколько это будет стоить, неизвестно: у модели не указана цена.")
+        else:
+            words += tr("Это будет стоить не больше примерно {}.", money(data['cost']))
         self._say_found(words, "text")
         self._recheck_view("found")
 

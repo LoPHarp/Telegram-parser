@@ -65,7 +65,7 @@ def run(*script, text=ORDER):
 def test_order_goes_through_both_blocks():
     decision, client, ai, state = run(answer(SEEKING), answer(VERDICT))
     assert decision.reason == "sent" and decision.detail == "Плитка в ванной"
-    assert [r["model"] for r in client.requests] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    assert [r["model"] for r in client.requests] == ["claude-haiku-5-5", "claude-sonnet-5-6"]
     prompt = client.requests[1]["messages"][0]["content"]
     assert f"<данные>{ORDER}</данные>" in prompt and "{{" not in prompt
     assert client.requests[0]["thinking"] == {"type": "disabled"}
@@ -78,7 +78,7 @@ def test_order_goes_through_both_blocks():
     assert ai.cost() > 0
     calls = state.calls()
     assert [(c["model"], c["block"], c["passed"], c["rerun"]) for c in calls] == [
-        ("claude-haiku-5-5", 1, 1, ""), ("claude-sonnet-5-5", 2, 1, "")]
+        ("claude-haiku-5-5", 1, 1, ""), ("claude-sonnet-5-6", 2, 1, "")]
     assert calls[1]["cost"] == pytest.approx((1000 * 2 + 100 * 10) / 1e6)
     assert calls[0]["ttl"] == "5m" and calls[1]["ttl"] == "none"
     assert all(c["journal_id"] == decision.journal_id for c in calls)
@@ -116,9 +116,27 @@ def test_message_is_kept_when_the_api_stays_down():
     assert state.recent(1)[0]["text"] == ORDER
 
 
-def test_wrong_schema_is_not_trusted():
-    decision, *_ = run(*[answer({"f1": "yes"})] * 3)
-    assert decision.reason == "pending_ai"
+def test_wrong_schema_is_not_trusted_and_not_paid_many_times():
+    decision, client, _, state = run(*[answer({"f1": "yes"})] * 3)
+    assert decision.reason == "pending_ai" and decision.bad_model == "claude-haiku-5-5"
+    assert len(client.requests) == 2  # each one costs money
+    calls = state.calls()
+    assert [c["rerun"] for c in calls] == ["bad", "bad"] and calls[0]["cost"] > 0
+
+
+def test_answer_that_broke_the_form_is_asked_once_more():
+    broken = answer({"f1": True}, stop="schema_enforcement_failed")
+    decision, client, _, state = run(broken, answer({"f1": False}))
+    assert decision.reason == "ai_dropped" and len(client.requests) == 2
+    assert [(c["rerun"], c["passed"]) for c in state.calls()] == [("bad", 0), ("", 0)]
+
+
+def test_what_was_paid_before_a_dead_key_is_counted():
+    client, state = FakeClient(answer(SEEKING), status_error(401)), State()
+    pipeline = Pipeline(Config(id="b"), state, AI(client), retry_delays=())
+    with pytest.raises(AIConfigError):
+        asyncio.run(pipeline.process(group(ORDER)))
+    assert [c["model"] for c in state.calls()] == ["claude-haiku-5-5"]
 
 
 def test_wrong_key_is_not_retried():

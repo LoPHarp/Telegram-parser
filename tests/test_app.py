@@ -279,7 +279,7 @@ def test_block_is_edited_with_a_preview(make):
     editor = page.editor
     assert page.stack.currentWidget() is editor and editor.warning.isHidden()
     wait(250)
-    assert "<данные>Добрый день! Нужно положить плитку" in editor.preview.toPlainText()
+    assert "<данные>Добрый день! Купили квартиру" in editor.preview.toPlainText()
     assert "размер: крупный / мелкий" in editor.answer.toPlainText()
     marks = [editor.marks.itemAt(i).widget().text() for i in range(editor.marks.count())]
     assert "блок 1: ищет исполнителя" in marks and "ответ блока 2" not in marks
@@ -289,7 +289,7 @@ def test_block_is_edited_with_a_preview(make):
     wait(250)
     assert editor.prompt.toPlainText() == "Ник: {{ник автора}}"
     assert editor.preview.toPlainText() == "Ник: <данные>@anna_k</данные>"
-    editor.model.setCurrentIndex(editor.model.findData("claude-opus-5-5"))
+    editor.model.set_model("claude-opus-5-5")
     editor.save()
     wait(200)
     saved = engine.bots[0]["blocks"][1]
@@ -638,7 +638,7 @@ def test_statistics_show_models_and_calls_by_time(make):
     page = window.stats
     assert window.stack.currentWidget() is page
     texts = [w.text() for w in page.findChildren(QLabel) if w.isVisible()]
-    assert "Haiku" in texts and "Sonnet" in texts
+    assert "Haiku 5.5" in texts and "GPT-6.1 Terra" in texts
     assert any(t.startswith("Потрачено: $") for t in texts)
     # rechecks are off in every scheme: nothing is told about them, only what changed
     assert any(t.startswith("Изменено сообщений") for t in texts)
@@ -737,3 +737,94 @@ def test_cache_page_gives_advice_and_prices_are_edited(make):
     wait(300)
     assert engine.config.model_prices["claude-haiku-5-5"]["input"] == 0.2
     assert "сохранены" in settings.price_note.text()
+
+
+def rows_of(picker):
+    from app.widgets import Clickable
+
+    return {w.model: w for w in picker.findChildren(Clickable) if w.isVisible()}
+
+
+def test_model_of_another_company_is_chosen(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(1)
+    wait(200)
+    editor, picker = page.editor, page.picker
+    assert "GPT-6.1 Terra" in editor.model.name.text() and "≈ $" in editor.model.price.text()
+    assert editor.cache_box.isHidden()  # only Claude's cache is chosen here
+    editor.model.clicked.emit()
+    wait(250)
+    assert page.stack.currentWidget() is picker
+    assert "claude-haiku-5-5" in rows_of(picker) and "xai:grok-4.7" in rows_of(picker)
+    picker.search.setText("gemini lite")
+    wait(100)
+    assert set(rows_of(picker)) == {"google:gemini-3.1-flash-lite", "google:gemini-3.5-flash-lite"}
+    rows_of(picker)["google:gemini-3.5-flash-lite"].clicked.emit()
+    assert page.stack.currentWidget() is editor
+    assert editor.model.model == "google:gemini-3.5-flash-lite"
+    editor.save()
+    wait(200)
+    assert engine.bots[0]["blocks"][1]["model"] == "google:gemini-3.5-flash-lite"
+    editor.model.set_model("claude-haiku-5-5")
+    assert not editor.cache_box.isHidden()
+
+
+def test_model_without_a_key_leads_to_the_key(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    page = window.bot.blocks
+    page.open_block(1)
+    wait(150)
+    page.editor.model.clicked.emit()
+    wait(250)
+    rows_of(page.picker)["deepseek:deepseek-flash"].clicked.emit()
+    wait(300)
+    settings = window.settings
+    assert window.stack.currentWidget() is settings and settings.key_form.isVisible()
+    step = settings.steps["key"]
+    assert settings.key_title.text() == "DeepSeek" and step.company.id == "deepseek"
+    step.key.setText("secret")
+    step.save()
+    wait(300)
+    assert engine.secrets["deepseek_api_key"] == "secret" and step.key.text() == ""
+    assert "DeepSeek" in settings.key_note.text() and settings.key_list.isVisible()
+
+
+def test_model_is_tried_on_a_click_and_the_price_is_told_before(make):
+    window, engine = make()
+    window.open_bot("a", 2)
+    wait(200)
+    editor = window.bot.blocks.editor
+    window.bot.blocks.open_block(1)
+    wait(300)
+    assert "Стоит около $0.00" in editor.try_note.text()
+    editor.try_button.click()
+    assert not editor.try_button.isEnabled()  # one click, one paid question
+    wait(1100)
+    assert "Реновация квартиры" in editor.answer.toPlainText()
+    assert "прошло бы дальше" in editor.try_note.text() and editor.try_button.isEnabled()
+
+
+def test_wizard_takes_a_key_of_any_company(make):
+    window, engine = make(ready=False)
+    step = dict(window.wizard.steps)["key"]
+    assert step.company.id == "anthropic"
+    step.chips["google"].click()
+    assert "бесплатном тарифе" in step.about.text() and "Gemini" in step.site.text()
+    step.key.setText("g")
+    step.save()
+    wait(200)
+    assert engine.secrets["google_api_key"] == "g"
+
+
+def test_refused_wakefulness_is_told(make):
+    window, engine = make()
+    window._keep_awake = lambda on: False
+    window._apply_awake()
+    assert not window.settings.awake_note.isHidden()
+    window._set_awake(False)
+    assert window.settings.awake_note.isHidden()

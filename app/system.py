@@ -1,7 +1,8 @@
-"""Windows-only conveniences. Elsewhere they do nothing, so the app runs on any computer."""
+"""What differs from one system to another. Mostly Windows-only conveniences."""
 import ctypes
 import signal
 import sys
+import time
 
 from parser_core.paths import NAME
 
@@ -42,11 +43,62 @@ class Autostart:
                     pass
 
 
-def keep_awake(on: bool) -> None:
-    """Call from the window's thread: Windows forgets the request when its thread ends."""
+def keep_awake(on: bool) -> bool:
+    """Whether the computer agreed. Call from the window's thread: Windows forgets the request
+    when its thread ends."""
     if WINDOWS:
-        ctypes.windll.kernel32.SetThreadExecutionState(
-            ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(
+            ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0)))
+    if sys.platform.startswith("linux"):
+        return desktop_awake.set(on)
+    return not on
+
+
+class DesktopAwake:
+    """Linux: asks the desktop. KDE and Xfce know the first service, GNOME the second."""
+
+    SERVICES = (("org.freedesktop.PowerManagement.Inhibit",
+                 "/org/freedesktop/PowerManagement/Inhibit"),
+                ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"))
+    CONNECTION = "telegram-parser-awake"
+    PAUSE = 60  # seconds before a desktop that did not agree is asked again
+
+    def __init__(self):
+        self.held = False
+        self._tried = -self.PAUSE
+
+    def set(self, on: bool) -> bool:
+        if on and not self.held and time.monotonic() - self._tried >= self.PAUSE:
+            self._tried = time.monotonic()
+            self.held = self._ask()
+        elif not on:
+            if self.held:
+                self._leave()
+            self.held, self._tried = False, -self.PAUSE
+        return self.held == on
+
+    def _ask(self) -> bool:
+        from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
+
+        # a connection of its own: the desktop drops the request as soon as it is closed,
+        # also if the program is killed
+        bus = QDBusConnection.connectToBus(QDBusConnection.SessionBus, self.CONNECTION)
+        for service, path in self.SERVICES if bus.isConnected() else ():
+            desktop = QDBusInterface(service, path, service, bus)
+            desktop.setTimeout(3000)
+            if desktop.isValid() and desktop.call(
+                    "Inhibit", NAME, "Reading Telegram chats").type() == QDBusMessage.ReplyMessage:
+                return True
+        self._leave()
+        return False
+
+    def _leave(self) -> None:
+        from PySide6.QtDBus import QDBusConnection
+
+        QDBusConnection.disconnectFromBus(self.CONNECTION)
+
+
+desktop_awake = DesktopAwake()
 
 
 def dark_title_bar(window) -> None:

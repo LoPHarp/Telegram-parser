@@ -12,7 +12,7 @@ from telethon.tl import types
 from helpers import msg
 from parser_core import telegram
 from parser_core.account import qr_text
-from parser_core.ai import AIConfigError, AIUnavailable
+from parser_core.ai import AIBadAnswer, AIConfigError, AIUnavailable
 from parser_core.blocks import Answer
 from parser_core.models import Attachment
 from parser_core.config import BotConfig, Config, update_config
@@ -66,6 +66,10 @@ class FakeSource:
 
 class FakeAI:
     """Answers every block so that the message goes on; the title is «Плитка»."""
+
+    prices = None
+
+    async def close(self): ...
 
     def __init__(self, *failures):
         self.failures, self.texts = list(failures), []
@@ -335,6 +339,23 @@ def test_retried_message_stays_one_journal_row():
     settle(live, clock, 61)
     assert [row["reason"] for row in live.state.recent(10)] == ["sent"]
     assert live.state.counts(0) == {"read": 1, "sent": 1, "dropped": 0}
+
+
+def test_model_that_breaks_the_form_is_asked_rarely():
+    bad = [AIBadAnswer("not JSON", "openai:gpt-6-luna") for _ in range(8)]
+    ai = FakeAI(*bad)
+    live, source, _, clock = make(ai=ai)
+    told = []
+    live.on_event = lambda kind, data=None: told.append((kind, data))
+    run(live.start())
+    source.push(order())
+    settle(live, clock)
+    assert len(ai.failures) == 6  # one message: asked twice at once
+    settle(live, clock, 300)
+    assert len(ai.failures) == 6  # an unreachable company would have been asked again by now
+    settle(live, clock, 400)
+    assert len(ai.failures) == 4
+    assert ("problem", ("form", "openai:gpt-6-luna")) in told
 
 
 def test_old_database_is_upgraded(tmp_path):

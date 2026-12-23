@@ -5,17 +5,15 @@ replaced by its value, or by «нет данных». Only what the prompt menti
 """
 import json
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from .i18n import N_, every, tr
 from .marks import ANSWER, FIELD, MARK, OWN, canonical
+from .models import Group, Message
+from .providers import COMPANIES, light
 
-MODELS = {  # what the user picks: model id -> name in the window
-    "claude-haiku-5-5": N_("Haiku (быстрая и дешёвая)"),
-    "claude-sonnet-5-5": N_("Sonnet (умнее, дороже)"),
-    "claude-opus-5-5": N_("Opus (самая умная, дорогая)"),
-}
 KINDS = {  # answer field kinds -> names in the window
     "bool": N_("да / нет"),
     "text": N_("текст"),
@@ -233,6 +231,34 @@ def example_answer(block: Block) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
+# --- a made-up message, to see a block at work ---
+
+SAMPLE_TEXT = N_("Добрый день! Купили квартиру 85 кв.м, ищем бригаду на реновацию под ключ: "
+                 "снести две перегородки, новая электрика, санузел, полы. Проект есть, начать "
+                 "хотим в феврале. Пишите в личку.")
+SAMPLE_VALUES = {"bool": N_("да"), "number": "0.8", "text": "…", "other": "…"}
+
+
+def sample_values(blocks: list[Block], index: int) -> dict[str, str]:
+    """Made-up values for the marks: a message and the answers of the earlier blocks."""
+    message = Message(chat_id=123, chat_title=tr("Ремонт и стройка"), msg_id=456,
+                      date=int(time.time()) - 300, author_id="1", author_name=tr("Анна"),
+                      text=tr(SAMPLE_TEXT), has_media=True, chat_type="private_supergroup",
+                      author_username="anna_k")
+    values = message_values(Group([message]), [(tr("Продаю окна недорого"), tr("реклама")),
+                                               (tr("Кто знает хорошего юриста?"), tr("не заказ"))])
+    for number, block in enumerate(blocks[:index], 1):
+        if block.use_fields and block.fields:
+            data = {f.name: (f.options[0] if f.kind == "choice" and f.options else
+                             tr(SAMPLE_VALUES.get(f.kind, "…"))) for f in block.fields}
+            text = "\n".join(f"{name}: {value}" for name, value in data.items())
+            answer = Answer(text=text, data=data)
+        else:
+            answer = Answer(text=tr("(ответ блока {} обычным текстом)", number))
+        values |= answer_values(number, block, answer)
+    return values
+
+
 # --- conditions ---
 
 def passes(block: Block, answer: Answer) -> tuple[bool, str]:
@@ -314,16 +340,18 @@ MATCH_PROMPT = N_("""Ты оцениваешь сообщения из Telegram-
 {{текст}}""")
 
 
-def default_blocks(crew: str = "", haiku: str = "claude-haiku-5-5",
-                   sonnet: str = "claude-sonnet-5-5", confidence: float = 0.5) -> list[Block]:
+def default_blocks(crew: str = "", cheap: str = COMPANIES["anthropic"].cheap,
+                   smart: str = COMPANIES["anthropic"].smart,
+                   confidence: float = 0.5) -> list[Block]:
+    """The cheap model drops the chatter, the smart one looks only at what is left."""
     seeking = Block(
-        name=tr("Ищет исполнителя?"), model=haiku, prompt=tr(SEEKING_PROMPT), use_fields=True,
+        name=tr("Ищет исполнителя?"), model=cheap, prompt=tr(SEEKING_PROMPT), use_fields=True,
         fields=[AnswerField(tr("ищет исполнителя"), "bool",
                             tr("да, если автор ищет, кто сделает работу или окажет услугу"))],
         conditions=[Condition(tr("ищет исполнителя"), "yes")])
     match = Block(
         name=tr("Подходит ли заказ"),
-        model=sonnet,
+        model=smart,
         prompt=tr(MATCH_PROMPT).replace("{crew}", crew.strip() or tr(NO_CREW)),
         use_fields=True,
         fields=[
@@ -362,9 +390,13 @@ def title_of(answers: list[tuple[Block, Answer]], text: str) -> str:
     return words[:57] + "…" if len(words) > 58 else words
 
 
-def estimate_cost(blocks: list[Block], messages: int, average_chars: int) -> float:
-    """Dollars at most, if every message went through every block. A rough upper bound."""
-    from .ai import PRICES
+def estimate_cost(blocks: list[Block], messages: int, average_chars: int,
+                  prices: dict | None = None) -> float | None:
+    """Dollars at most, if every message went through every block. A rough upper bound.
+
+    None: some model's prices are not known.
+    """
+    from .ai import prices_for
 
     total = 0.0
     for block in blocks:
@@ -376,8 +408,10 @@ def estimate_cost(blocks: list[Block], messages: int, average_chars: int) -> flo
             chars += 2000
         tokens_in = chars / 2.5  # Russian text: about two and a half letters per token
         tokens_out = 200 if block.use_fields else 500
-        if "haiku" not in block.model:
+        if not light(block.model):
             tokens_out += 400  # the bigger models think a little before answering
-        price = PRICES.get(block.model, PRICES["claude-sonnet-5-5"])
-        total += messages * (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+        price = prices_for(block.model, prices)
+        if price is None:
+            return None
+        total += messages * (tokens_in * price["input"] + tokens_out * price["output"]) / 1_000_000
     return total

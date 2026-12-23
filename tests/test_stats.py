@@ -125,7 +125,7 @@ def test_model_table_counts_reruns_apart():
     add(state, 4, SONNET, rerun="edit")
     haiku, sonnet = stats.by_model(state.calls())
     assert (haiku["name"], haiku["messages"], haiku["passed"], haiku["stopped"]) == (
-        "Haiku", 2, 1, 1)
+        "Haiku 5.5", 2, 1, 1)
     assert sonnet["messages"] == 1 and sonnet["reruns"] == 1
     assert sonnet["rerun_cost"] == pytest.approx(sonnet["cost"] / 2)
 

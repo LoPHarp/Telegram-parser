@@ -2,8 +2,9 @@
 import time
 from datetime import datetime, timedelta
 
-from .ai import DEFAULT_PRICES, MIN_CACHE_TOKENS, prices_for
+from .ai import MIN_CACHE_TOKENS, prices_for
 from .i18n import N_, tr
+from .providers import DEFAULT_PRICES, model_name
 
 CHARS_PER_TOKEN = 2.5  # Russian text: about two and a half letters per token
 FIVE_MINUTES, HOUR = 300, 3600
@@ -13,15 +14,9 @@ GAPS = (
     ("middle", N_("от 5 минут до часа")),
     ("long", N_("больше часа")),
 )
-MODEL_NAMES = {"claude-haiku-5-5": "Haiku", "claude-sonnet-5-5": "Sonnet",
-               "claude-opus-5-5": "Opus"}
 
 
-def model_name(model: str) -> str:
-    return MODEL_NAMES.get(model, model)
-
-
-def _order(model: str) -> tuple:
+def order(model: str) -> tuple:
     known = list(DEFAULT_PRICES)
     return (known.index(model) if model in known else len(known), model)
 
@@ -35,11 +30,15 @@ def by_model(rows) -> list[dict]:
         t = table.setdefault(r["model"], {
             "model": r["model"], "name": model_name(r["model"]), "messages": 0, "passed": 0,
             "stopped": 0, "reruns": 0, "input": 0, "output": 0, "cache_read": 0,
-            "cache_write": 0, "cost": 0.0, "rerun_cost": 0.0, "rerun_tokens": 0})
+            "cache_write": 0, "cost": 0.0, "rerun_cost": 0.0, "rerun_tokens": 0,
+            "unpriced": 0})
         for name in ("input", "output", "cache_read", "cache_write"):
             t[name] += r[name] or 0
         t["cost"] += r["cost"] or 0
-        if r["rerun"]:
+        t["unpriced"] += r["cost"] is None  # nobody told this model's price
+        if r["rerun"] == "bad":
+            pass  # paid, but the answer was not in the right form and was asked again
+        elif r["rerun"]:
             t["reruns"] += 1
             t["rerun_cost"] += r["cost"] or 0
             t["rerun_tokens"] += sum(r[n] or 0 for n in ("input", "output", "cache_read",
@@ -47,7 +46,7 @@ def by_model(rows) -> list[dict]:
         else:
             t["messages"] += 1
             t["passed" if r["passed"] else "stopped"] += 1
-    return sorted(table.values(), key=lambda t: _order(t["model"]))
+    return sorted(table.values(), key=lambda t: order(t["model"]))
 
 
 def checked(rows) -> int:
@@ -129,7 +128,7 @@ def timeline(rows, view: dict) -> dict:
             index = (moment.date() - begin.date()).days // (7 if kind == "weeks" else 1)
         count, cost = buckets[index]["models"].get(r["model"], (0, 0.0))
         buckets[index]["models"][r["model"]] = (count + 1, cost + (r["cost"] or 0))
-    models = sorted({m for b in buckets for m in b["models"]}, key=_order)
+    models = sorted({m for b in buckets for m in b["models"]}, key=order)
     return view | {"buckets": buckets, "models": models}
 
 
@@ -218,9 +217,9 @@ def cache_advice(rows, now: float, prices: dict | None = None) -> dict:
 # --- rechecks after edits ---
 
 CASES = {
-    "a": N_("Haiku отсеяла, спросили заново с Haiku"),
-    "b": N_("Haiku пропустила, Sonnet отсеяла, спросили заново только Sonnet"),
-    "c": N_("Был заказ, Sonnet спросили заново, чтобы обновить карточку"),
+    "a": N_("Отсеял первый блок, спросили заново с него"),
+    "b": N_("Отсеял один из следующих блоков, спросили заново с него"),
+    "c": N_("Был заказ, последний блок спросили заново, чтобы обновить карточку"),
     "free": N_("Отсеяли бесплатные фильтры, проверили всё заново"),
 }
 
