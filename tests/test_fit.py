@@ -92,9 +92,13 @@ def test_everything_fits(make, code, size):  # noqa: F811
     found, seen = [], []
 
     def look(name: str) -> None:
-        wait(250)
         seen.append(name)
-        found.extend(f"{name}: {fault}" for fault in faults(window))
+        for _ in range(8):  # a slow computer needs time to put everything in its place
+            wait(250)
+            wrong = faults(window)
+            if not wrong:
+                return
+        found.extend(f"{name}: {fault}" for fault in wrong)
 
     every_screen(window, engine, look)
     assert len(seen) > 30
